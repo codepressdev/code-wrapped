@@ -286,7 +286,18 @@ export function buildSyntheticDeck(root) {
   const edition = path.join(run, "editions", "all");
   const stats = path.join(edition, "deck-stats.json");
   const dist = path.join(root, "dist");
-  ok(["render", "--stats", stats, "--name", "Sam", "--out", dist]);
+  // The deck's sound measures its whole track (seconds of work) each time it
+  // is composed or audited: the sound has its own check below, on a short deck.
+  ok([
+    "render",
+    "--stats",
+    stats,
+    "--name",
+    "Sam",
+    "--out",
+    dist,
+    "--no-sound",
+  ]);
   return {
     repo,
     run,
@@ -431,6 +442,54 @@ check("music reads only the deck's slide structure", () => {
   make(path.join(other, "index.html"), again);
   assert.ok(readFileSync(first).equals(readFileSync(again)));
 });
+
+check(
+  "the deck's sound button plays the score music prints, and the audit guards it",
+  () => {
+    const stories = path.join(scratch, "sound-stories.json");
+    const dist = path.join(scratch, "sound-dist");
+    writeFileSync(
+      stories,
+      JSON.stringify({
+        slides: ["opener", "shipped", "receipt"].map((kind) => ({
+          kind,
+          duration_ms: 2500,
+        })),
+      }),
+    );
+    ok(["render", "--stats", deck.stats, "--stories", stories, "--out", dist]);
+    const html = readFileSync(path.join(dist, "index.html"), "utf8");
+    assert.ok(html.includes('id="snd"'), "the deck has a sound button");
+    assert.equal(html.split("<script").length - 1, 1, "one script");
+    const embedded = /\/\*SCORE\*\/([\s\S]*?)\/\*ENDSCORE\*\//.exec(html);
+    assert.ok(embedded, "the deck carries a score");
+    const printed = cli([
+      "music",
+      "--html",
+      path.join(dist, "index.html"),
+      "--cut",
+      "deck",
+      "--print-score",
+    ]);
+    assert.equal(printed.status, 0, `${printed.stdout}\n${printed.stderr}`);
+    assert.deepEqual(JSON.parse(printed.stdout), JSON.parse(embedded[1]));
+    const audit = (text) => {
+      const file = path.join(dist, "planted.html");
+      writeFileSync(file, text);
+      return cli(["audit", "--html", file, "--stats", deck.stats]);
+    };
+    const clean = audit(html);
+    assert.equal(clean.status, 0, `${clean.stdout}\n${clean.stderr}`);
+    const planted = audit(
+      html.replace(
+        "return Object.freeze({ createSectionRenderer",
+        "fetch('/x');\nreturn Object.freeze({ createSectionRenderer",
+      ),
+    );
+    assert.equal(planted.status, 2, "a network call in the deck is refused");
+    assert.ok(`${planted.stdout}${planted.stderr}`.includes("music-network"));
+  },
+);
 
 function main(argv) {
   const keepAt = argv.indexOf("--keep");

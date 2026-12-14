@@ -36,6 +36,7 @@ import {
   MOODS,
   musicForStructure,
   structureFromPlan,
+  structureFromSlides,
   validateScore,
   writeWav,
 } from "./music/index.mjs";
@@ -3824,6 +3825,65 @@ function loadMedia(mediaManifestPath) {
   return { media, manifest };
 }
 
+// ------------------------------------------------------------ deck music
+
+const ENGINE_PATH = path.join(SKILL_DIR, "scripts", "music", "engine.mjs");
+const MUSIC_BLOCK_RE = /\/\*MUSIC\*\/([\s\S]*?)\/\*END\*\//;
+const SCORE_BLOCK_RE = /\/\*SCORE\*\/([\s\S]*?)\/\*ENDSCORE\*\//;
+// Network APIs the deck must never reach for: it is one offline file.
+const NETWORK_API_RES = [
+  /\bfetch\s*\(/,
+  /\bXMLHttpRequest\b/,
+  /\bWebSocket\b/,
+  /(?<![\w$.])import\s*\(/,
+  /\bnew\s+Audio\s*\(/,
+  /\bimportScripts\b/,
+  /\bsendBeacon\b/,
+];
+
+/** The engine's own text, ready to sit inside the deck's script: `export ` stripped. */
+function engineForDeck() {
+  const text = fs
+    .readFileSync(ENGINE_PATH, "utf8")
+    .replace(/\r\n?/g, "\n")
+    .replace(/^export /gm, "");
+  if (/<\/script|<!--|\/\*END\*\/|\/\*ENDSCORE\*\//i.test(text))
+    throw new WrappedError("the music engine cannot sit inside a script");
+  return text;
+}
+
+/**
+ * The music block: the engine text and the score as constants of the deck's one
+ * script. `score` is a JSON string (or the marker "@score" when only the shape
+ * matters).
+ */
+function musicBlock(scoreJson) {
+  // The engine is built on the first tap, not when the page loads.
+  return `(() => {\nconst load = () => {\n${engineForDeck()}\nreturn Object.freeze({ createSectionRenderer });\n};\nreturn Object.freeze({ load, score: /*SCORE*/${scoreJson}/*ENDSCORE*/ });\n})()`;
+}
+
+const deckScores = new Map();
+
+/**
+ * The calibrated score for a deck's slides (from readSlides), every slide held
+ * for its own data-dur with nothing capped, or null when the slides cannot be
+ * scored (too many, or too long in all). The same score the deck plays.
+ */
+export function deckMusicScore(slides) {
+  const structure = structureFromSlides(slides);
+  const key = JSON.stringify(structure);
+  if (!deckScores.has(key)) {
+    let score = null;
+    try {
+      score = musicForStructure(structure).score;
+    } catch {
+      score = null;
+    }
+    deckScores.set(key, score);
+  }
+  return deckScores.get(key);
+}
+
 const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="8" y="24" width="48" height="34" rx="5" fill="#ff5a36"/><rect x="4" y="16" width="56" height="12" rx="4" fill="#ff7a59"/><rect x="28" y="16" width="8" height="42" fill="#d4f53c"/><path d="M32 16c-6-10-16-10-14-3 1 3 8 3 14 3zm0 0c6-10 16-10 14-3-1 3-8 3-14 3z" fill="#d4f53c"/></svg>\n`;
 
 /**
@@ -3881,7 +3941,7 @@ export function render(options = {}) {
   const title = name
     ? `${name}’s ${stats.year}, wrapped`
     : `${stats.year}, wrapped`;
-  const html = template
+  let html = template
     .replace("{{TITLE}}", () => escapeHtml(title))
     .replace("{{DESCRIPTION}}", () =>
       escapeHtml(`${title}: what got built and shipped this year.`),
@@ -3891,6 +3951,19 @@ export function render(options = {}) {
       /\/\*STATS\*\/[\s\S]*?\/\*END\*\//,
       // The statement ends after the marker, whatever a formatter did inside it.
       () => `/*STATS*/${jsonForScript(S)}/*END*/;`,
+    );
+  // The deck's own sound: the score its slides and holds compose, with the
+  // engine that plays it, inside the same script. A deck whose slides cannot
+  // be scored keeps no music block and no button.
+  const score =
+    options.sound === false || options["no-sound"]
+      ? null
+      : deckMusicScore(readSlides(html));
+  if (score)
+    html = html.replace(
+      MUSIC_BLOCK_RE,
+      // The statement ends after the marker, whatever a formatter did inside it.
+      () => `/*MUSIC*/${musicBlock(jsonForScript(score))}/*END*/;`,
     );
   ensureDir(options.out);
   const htmlPath = path.join(options.out, "index.html");
@@ -4080,6 +4153,84 @@ function checkRedactionManifest(manifest, stats) {
     );
 }
 
+/**
+ * The sound's rules: no network API anywhere in the script, and, when the deck
+ * carries music, a score that is exactly what its slides compose and the
+ * skill's own engine. A deck with no music block is valid.
+ */
+function auditMusic(text, doc, findings) {
+  for (const script of doc.scripts) {
+    // The stats are data (a person's own build titles can say "fetch()" or
+    // "WebSocket"), not code: only the code around them is checked.
+    const code = script.replace(/\/\*STATS\*\/[\s\S]*?\/\*END\*\//, "");
+    for (const re of NETWORK_API_RES) {
+      const m = re.exec(code);
+      if (m)
+        findings.push({
+          check: "offline",
+          rule: "music-network",
+          where: "script",
+          match: m[0],
+          detail:
+            "the deck is one offline file; its script cannot reach the network",
+        });
+    }
+  }
+  const block = MUSIC_BLOCK_RE.exec(text);
+  if (!block || /^null;?$/.test(block[1].trim())) return;
+  const fail = (detail, match = "") =>
+    findings.push({
+      check: "parity",
+      rule: "music-parity",
+      where: "music",
+      match,
+      detail,
+    });
+  const scoreMatch = SCORE_BLOCK_RE.exec(block[1]);
+  let embedded;
+  try {
+    embedded = JSON.parse(scoreMatch?.[1] ?? "");
+  } catch {
+    fail("the music block has no readable /*SCORE*/ JSON");
+    return;
+  }
+  const expected = deckMusicScore(readSlides(text));
+  if (!expected) {
+    fail("the deck's slides cannot be scored, so it must carry no music");
+    return;
+  }
+  const want = JSON.stringify(expected);
+  if (JSON.stringify(embedded) !== want) {
+    const where = [
+      "seed",
+      "mood",
+      "key",
+      "mode",
+      "bpm",
+      "motif",
+      "master",
+    ].find(
+      (k) => JSON.stringify(embedded?.[k]) !== JSON.stringify(expected[k]),
+    );
+    fail(
+      where
+        ? `the embedded score differs from the one the slides compose (${where})`
+        : "the embedded score differs from the one the slides compose (sections)",
+      where ?? "sections",
+    );
+    return;
+  }
+  if (block[1] !== musicBlock(scoreMatch[1]))
+    findings.push({
+      check: "parity",
+      rule: "music-engine",
+      where: "music",
+      match: "",
+      detail:
+        "the music block is not this skill's engine: render the deck again",
+    });
+}
+
 export function auditDeck({
   html,
   stats,
@@ -4218,6 +4369,7 @@ export function auditDeck({
       });
     }
   }
+  auditMusic(text, doc, findings);
   const sMatch = /\/\*STATS\*\/([\s\S]*?)\/\*END\*\//.exec(text);
   let S = null;
   if (!sMatch)
@@ -4369,10 +4521,14 @@ export function auditDeck({
         findings.push(...scan(s, { where: "S" }));
     for (const s of doc.scripts) {
       findings.push(
-        ...scan(strip(s.replace(/\/\*STATS\*\/[\s\S]*?\/\*END\*\//, "")), {
-          where: "script",
-          colorSafe: true,
-        }),
+        ...scan(
+          strip(
+            s
+              .replace(/\/\*STATS\*\/[\s\S]*?\/\*END\*\//, "")
+              .replace(MUSIC_BLOCK_RE, ""),
+          ),
+          { where: "script", colorSafe: true },
+        ),
       );
     }
     // The words as they are drawn: inline tags (b, span, a, tspan…) join with
@@ -4994,17 +5150,25 @@ export function music(options = {}) {
       "music needs --html <index.html> and --out <file.wav> (or --print-score)",
     );
   const cut = String(options.cut ?? "full");
-  if (cut !== "full" && cut !== "short")
-    throw new WrappedError("--cut takes full or short");
+  if (cut !== "full" && cut !== "short" && cut !== "deck")
+    throw new WrappedError("--cut takes full, short or deck");
   const { mood, seed, score } = musicOptions(options);
   if (!fs.existsSync(String(options.html)))
     throw new WrappedError(`--html ${options.html} does not exist`);
   const slides = readSlides(fs.readFileSync(options.html, "utf8"));
   if (!slides.length) throw new WrappedError("The deck has no slides");
-  const plan = cutPlan(slides, cut);
+  // `deck` is what the interactive deck plays: every slide held for its own
+  // time, nothing scaled down to fit a video.
+  const plan = cut === "deck" ? null : cutPlan(slides, cut);
+  const structure = plan
+    ? structureFromPlan(plan, slides)
+    : structureFromSlides(slides);
+  const cutMs = plan
+    ? plan.durationMs
+    : slides.reduce((sum, s) => sum + s.durationMs, 0);
   let result;
   try {
-    result = musicForStructure(structureFromPlan(plan, slides), {
+    result = musicForStructure(structure, {
       mood,
       seed,
       score,
@@ -5012,8 +5176,8 @@ export function music(options = {}) {
   } catch (error) {
     throw new WrappedError(`music failed: ${error.message}`);
   }
-  if (score && Math.abs(result.durationMs - plan.durationMs) > 100)
-    result.warning = `the score lasts ${(result.durationMs / 1000).toFixed(1)} s but the ${cut} cut lasts ${(plan.durationMs / 1000).toFixed(1)} s`;
+  if (score && Math.abs(result.durationMs - cutMs) > 100)
+    result.warning = `the score lasts ${(result.durationMs / 1000).toFixed(1)} s but the ${cut} cut lasts ${(cutMs / 1000).toFixed(1)} s`;
   if (options.out) {
     let file = path.resolve(String(options.out));
     if (fs.existsSync(file) && fs.statSync(file).isDirectory())
@@ -5346,6 +5510,7 @@ const BOOLEAN_FLAGS = new Set([
   "split-by-group",
   "help",
   "print-score",
+  "no-sound",
   "no-music",
 ]);
 const REPEATABLE = new Set(["group"]);
@@ -5385,13 +5550,13 @@ export const USAGE = `code_wrapped.mjs <command> [options]
             [--redact-terms a,b]
   sanitize  --run-dir <dir> [--split-by-group]
   media     --run-dir <dir> [--max-per-build 3] [--approve id,id] [--gh-fixture f.json]
-  render    --stats <deck-stats.json> --out <dist> [--stories stories.json] [--name N] [--year YYYY]
+  render    --stats <deck-stats.json> --out <dist> [--stories stories.json] [--name N] [--year YYYY] [--no-sound]
   audit     --html <index.html> --stats <deck-stats.json> [--manifest m.json] [--json]
   video     --html <index.html> --stats <deck-stats.json> --out <dir> [--manifest m.json]
             [--media-manifest m.json] [--cuts full,short,feed]
             [--audio <file> | --no-music | --mood m --seed n | --score score.json]
             [--chrome <path>] [--fps 30]
-  music     --html <index.html> --out <file.wav> [--cut full|short] [--mood bright|warm|night|punchy]
+  music     --html <index.html> --out <file.wav> [--cut full|short|deck] [--mood bright|warm|night|punchy]
             [--seed n] [--score score.json] [--print-score]
 `;
 

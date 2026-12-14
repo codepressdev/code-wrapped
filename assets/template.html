@@ -109,7 +109,8 @@
         width: 0;
         background: currentColor;
       }
-      .pp {
+      .pp,
+      .snd {
         position: absolute;
         z-index: 6;
         top: calc(var(--u) * 5.6);
@@ -124,9 +125,51 @@
         color: var(--ink, #fff);
         cursor: pointer;
       }
-      .pp:focus-visible {
+      .pp:focus-visible,
+      .snd:focus-visible {
         outline: 2px solid currentColor;
         outline-offset: 2px;
+      }
+      /* the sound button sits left of pause: one button width and a gap */
+      .snd {
+        right: calc(var(--u) * 4.2 + max(44px, calc(var(--u) * 10)));
+      }
+      .snd[hidden] {
+        display: none;
+      }
+      .snd svg {
+        width: 52%;
+        height: 52%;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .snd svg .cone {
+        fill: currentColor;
+        stroke-width: 1.4;
+      }
+      .snd[aria-pressed="true"] .off,
+      .snd[aria-pressed="false"] .on {
+        display: none;
+      }
+      .snd[data-state="loading"] svg .on {
+        animation: snd-load 0.9s ease-in-out infinite alternate;
+      }
+      @keyframes snd-load {
+        from {
+          opacity: 0.25;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .snd[data-state="loading"] svg .on {
+          animation: none;
+          opacity: 0.6;
+        }
       }
       .pp i {
         display: flex;
@@ -187,6 +230,7 @@
         }
       }
       html[data-mode^="video"] .pp,
+      html[data-mode^="video"] .snd,
       html[data-mode^="video"] .hint,
       html[data-mode^="video"] .nav {
         display: none;
@@ -1069,6 +1113,24 @@
           <div class="nav" id="nav" aria-hidden="true"></div>
           <div class="hint l" aria-hidden="true">‹</div>
           <div class="hint r" aria-hidden="true">›</div>
+          <button
+            class="snd"
+            id="snd"
+            type="button"
+            aria-label="Sound off"
+            aria-pressed="false"
+            data-state="off"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path class="cone" d="M4 9v6h4l5 4V5L8 9z" />
+              <path class="off" d="M17 9l5 6M22 9l-5 6" />
+              <path
+                class="on"
+                d="M16.5 8.5a5 5 0 010 7M19.5 5.5a9 9 0 010 13"
+              />
+            </svg>
+          </button>
           <button class="pp" id="pp" type="button" aria-label="Pause">
             <i><b></b><b></b></i>
           </button>
@@ -1078,6 +1140,7 @@
     <script>
       "use strict";
       const S = /*STATS*/ null; /*END*/
+      const MUSIC = /*MUSIC*/ null; /*END*/
       (() => {
         const root = document.documentElement;
         const screenEl = document.getElementById("screen");
@@ -1104,6 +1167,317 @@
         };
         const motionOff = () =>
           reduce.matches && !root.dataset.mode.startsWith("video");
+
+        // ---- sound: original music, silent until the button is tapped.
+        // MUSIC holds the score and the engine that renders it; each slide's
+        // section is rendered in small slices and scheduled on the slide clock.
+        const snd = document.getElementById("snd");
+        const sound = (() => {
+          const none = {
+            available: false,
+            slide() {},
+            sync() {},
+            resync() {},
+            off() {},
+            toggle() {},
+          };
+          const Ctor = window.AudioContext || window.webkitAudioContext;
+          if (!MUSIC || !Ctor || !snd) return none;
+          const score = MUSIC.score;
+          if (score.sections.length !== slides.length) return none;
+          const BUDGET_MS = 8;
+          const FADE_S = 0.12;
+          const LEAD_S = 0.04;
+          let ctx = null;
+          let rate = 48000;
+          let chunk = 0;
+          let sink = null;
+          let phase = "off";
+          let asked = false;
+          let timer = 0;
+          let cur = 0;
+          let plays = [];
+          let current = null;
+          let engine = null;
+          const cache = new Map();
+
+          function setPhase(p) {
+            phase = p;
+            snd.dataset.state = p;
+            snd.setAttribute("aria-pressed", p === "off" ? "false" : "true");
+            snd.setAttribute(
+              "aria-label",
+              p === "off" ? "Sound off" : "Sound on",
+            );
+          }
+          const live = () =>
+            phase !== "off" && !root.dataset.mode.startsWith("video");
+          const audible = () =>
+            live() &&
+            state.playing &&
+            !state.held &&
+            !state.seeking &&
+            !document.hidden;
+          // Running state follows pause, hold, seek and tab visibility.
+          function sync() {
+            if (!ctx) return;
+            const want = audible();
+            if (want === asked) return;
+            asked = want;
+            (want ? ctx.resume() : ctx.suspend()).catch(() => {});
+          }
+          function softClip() {
+            const c = Math.pow(10, score.master.ceilingDb / 20);
+            const n = 2049;
+            const curve = new Float32Array(n);
+            for (let i = 0; i < n; i += 1) {
+              const x = (i / (n - 1)) * 2 - 1;
+              const a = Math.abs(x);
+              const y = a <= c ? a : c + (1 - c) * Math.tanh((a - c) / (1 - c));
+              curve[i] = x < 0 ? -y : y;
+            }
+            return curve;
+          }
+
+          // Sections render a slice at a time, the current slide first.
+          function ensure(k) {
+            let sec = cache.get(k);
+            if (!sec) {
+              const r = engine.createSectionRenderer(score, k, rate);
+              sec = {
+                k,
+                r,
+                total: r.length,
+                made: 0,
+                chunks: [],
+                l: new Float32Array(chunk),
+                rr: new Float32Array(chunk),
+                n: 0,
+                done: false,
+              };
+              cache.set(k, sec);
+            }
+            return sec;
+          }
+          function feed(p) {
+            if (p.dead) return;
+            const now = ctx.currentTime;
+            // A slide's music begins at its downbeat: when rendering took
+            // longer than the lead, begin once the first slice is ready rather
+            // than skipping into it.
+            if (p.rebase && p.next === 0 && p.sec.chunks.length) {
+              p.base = Math.max(p.base, now + 0.01);
+              p.rebase = false;
+            }
+            while (p.next < p.sec.chunks.length) {
+              const j = p.next;
+              p.next += 1;
+              const buf = p.sec.chunks[j];
+              const when = p.base + (j * chunk) / rate;
+              if (when + buf.duration <= now) continue;
+              const src = ctx.createBufferSource();
+              src.buffer = buf;
+              src.connect(p.gain);
+              if (when >= now) src.start(when);
+              else src.start(now, now - when);
+              p.sources.push(src);
+              src.onended = () => {
+                src.disconnect();
+                const x = p.sources.indexOf(src);
+                if (x >= 0) p.sources.splice(x, 1);
+                if (
+                  !p.sources.length &&
+                  p.sec.done &&
+                  p.next >= p.sec.chunks.length
+                ) {
+                  p.gain.disconnect();
+                  plays = plays.filter((q) => q !== p);
+                }
+              };
+              if (p === current && phase === "loading") setPhase("on");
+            }
+          }
+          function push(sec, count) {
+            const buf = ctx.createBuffer(2, count, rate);
+            buf.copyToChannel(sec.l.subarray(0, count), 0);
+            buf.copyToChannel(sec.rr.subarray(0, count), 1);
+            sec.chunks.push(buf);
+            sec.n = 0;
+            for (const p of plays) if (p.sec === sec) feed(p);
+          }
+          function work(sec, t0) {
+            while (!sec.done && performance.now() - t0 < BUDGET_MS) {
+              const want = Math.min(1024, chunk - sec.n, sec.total - sec.made);
+              const got = sec.r.render(
+                sec.l.subarray(sec.n),
+                sec.rr.subarray(sec.n),
+                want,
+              );
+              sec.n += got;
+              sec.made += got;
+              if (got === 0 || sec.made >= sec.total) {
+                sec.done = true;
+                if (sec.n) push(sec, sec.n);
+                sec.r = null;
+              } else if (sec.n >= chunk) push(sec, sec.n);
+            }
+          }
+          function pump() {
+            timer = 0;
+            if (!ctx || phase === "off") return;
+            const t0 = performance.now();
+            try {
+              // This slide, the next, and one more; the one just left stays.
+              const order = [0, 1, 2]
+                .map((d) => cur + d)
+                .filter((k) => k < slides.length);
+              for (const k of [...cache.keys()])
+                if (k < cur - 1 || k > cur + 2) cache.delete(k);
+              for (const k of order) {
+                const sec = ensure(k);
+                work(sec, t0);
+                if (!sec.done) break;
+              }
+              const busy = order.some((k) => !cache.get(k).done);
+              if (busy) timer = setTimeout(pump, 0);
+            } catch (e) {
+              turnOff();
+            }
+          }
+          const kick = () => {
+            if (!timer && ctx && phase !== "off") timer = setTimeout(pump, 0);
+          };
+
+          function retire(p, fade) {
+            p.dead = true;
+            plays = plays.filter((q) => q !== p);
+            const t = ctx.currentTime;
+            if (fade && asked) {
+              p.gain.gain.cancelScheduledValues(t);
+              p.gain.gain.setValueAtTime(p.gain.gain.value, t);
+              p.gain.gain.linearRampToValueAtTime(0, t + FADE_S);
+            }
+            for (const src of p.sources) {
+              try {
+                src.stop(fade && asked ? t + FADE_S + 0.02 : 0);
+              } catch (e) {
+                /* already stopped */
+              }
+            }
+          }
+          function start(k, elapsedMs, fade) {
+            const t = ctx.currentTime;
+            const g = ctx.createGain();
+            g.connect(sink);
+            if (fade) {
+              g.gain.setValueAtTime(0, t);
+              g.gain.linearRampToValueAtTime(1, t + 0.01);
+            }
+            const p = {
+              sec: ensure(k),
+              gain: g,
+              base: t + LEAD_S - elapsedMs / 1000,
+              next: 0,
+              sources: [],
+              dead: false,
+              rebase: elapsedMs < 1000,
+            };
+            plays.push(p);
+            current = p;
+            feed(p);
+            kick();
+          }
+
+          // A slide began: restart the music at its downbeat. A tap, key or
+          // back crossfades from whatever sounds; the latest one wins. When the
+          // deck moves on by itself the last slide's tail rings out.
+          function slideChanged(i, auto) {
+            cur = i;
+            if (!live() || state.seeking || !engine) return;
+            if (!auto) for (const p of plays.slice()) retire(p, true);
+            start(i, 0, !auto);
+          }
+          function resync() {
+            if (!live() || !engine) return;
+            for (const p of plays.slice()) retire(p, false);
+            start(state.i, state.t, true);
+            sync();
+          }
+          function turnOn() {
+            try {
+              if (!ctx) {
+                try {
+                  ctx = new Ctor({ sampleRate: 48000 });
+                } catch (e) {
+                  ctx = new Ctor();
+                }
+                rate = ctx.sampleRate;
+                chunk = Math.round(rate * 0.4);
+                const master = ctx.createGain();
+                master.gain.value = Math.pow(10, score.master.gainDb / 20);
+                const shaper = ctx.createWaveShaper();
+                shaper.curve = softClip();
+                master.connect(shaper);
+                shaper.connect(ctx.destination);
+                sink = master;
+              }
+              try {
+                navigator.audioSession.type = "playback";
+              } catch (e) {
+                /* not supported */
+              }
+              // Inside the tap: iOS only unlocks audio from here.
+              ctx.resume().catch(() => {});
+              asked = true;
+              setPhase("loading");
+              cur = state.i;
+              // The engine is built right after the tap, not inside it.
+              timer = setTimeout(boot, 0);
+              sync();
+            } catch (e) {
+              turnOff();
+            }
+          }
+          function boot() {
+            timer = 0;
+            if (phase === "off") return;
+            try {
+              engine = engine || MUSIC.load();
+              start(state.i, state.t, false);
+              sync();
+            } catch (e) {
+              turnOff();
+            }
+          }
+          function turnOff() {
+            clearTimeout(timer);
+            timer = 0;
+            if (ctx) {
+              for (const p of plays.slice()) retire(p, false);
+              current = null;
+              asked = false;
+              ctx.suspend().catch(() => {});
+            }
+            setPhase("off");
+          }
+          return {
+            available: true,
+            slide: slideChanged,
+            sync,
+            resync,
+            off: turnOff,
+            toggle: () => (phase === "off" ? turnOn() : turnOff()),
+            get phase() {
+              return phase;
+            },
+          };
+        })();
+        snd.hidden = !sound.available;
+        snd.addEventListener("click", (e) => {
+          e.stopPropagation();
+          sound.toggle();
+        });
+        document.addEventListener("visibilitychange", sound.sync);
 
         // ---- number formats (kept in step with the CLI's formatStat)
         const hour = (h) => {
@@ -1311,7 +1685,7 @@
           }
         }
 
-        function go(i) {
+        function go(i, auto) {
           i = Math.max(0, Math.min(slides.length - 1, i));
           const prev = slides[state.i];
           if (prev && state.i !== i) {
@@ -1321,6 +1695,7 @@
           }
           state.i = i;
           state.t = 0;
+          sound.slide(i, auto);
           const el = slides[i];
           el.removeAttribute("aria-hidden");
           restart(el);
@@ -1354,10 +1729,13 @@
           pp.setAttribute("aria-label", paused ? "Play" : "Pause");
         }
         function setPlaying(on) {
+          const wasSeeking = state.seeking;
           state.playing = on;
           state.seeking = false;
           updateButton();
           setPlayback(slides[state.i], on && !state.held);
+          if (wasSeeking && on) sound.resync();
+          else sound.sync();
         }
 
         function frame(now) {
@@ -1366,7 +1744,7 @@
           if (state.playing && !state.held && !state.seeking) {
             state.t += dt;
             if (state.t >= durations[state.i]) {
-              if (state.i < slides.length - 1) go(state.i + 1);
+              if (state.i < slides.length - 1) go(state.i + 1, true);
               else {
                 state.t = durations[state.i];
               }
@@ -1383,6 +1761,7 @@
           holdTimer = setTimeout(() => {
             state.held = true;
             setPlayback(slides[state.i], false);
+            sound.sync();
           }, 220);
         });
         nav.addEventListener("pointerup", (e) => {
@@ -1390,6 +1769,7 @@
           if (state.held) {
             state.held = false;
             if (state.playing) setPlayback(slides[state.i], true);
+            sound.sync();
             return;
           }
           const box = nav.getBoundingClientRect();
@@ -1401,6 +1781,7 @@
           if (state.held) {
             state.held = false;
             if (state.playing) setPlayback(slides[state.i], true);
+            sound.sync();
           }
         });
         pp.addEventListener("click", (e) => {
@@ -1408,7 +1789,11 @@
           setPlaying(!state.playing);
         });
         addEventListener("keydown", (e) => {
-          if (e.target === pp && (e.key === " " || e.key === "Enter")) return;
+          if (
+            (e.target === pp || e.target === snd) &&
+            (e.key === " " || e.key === "Enter")
+          )
+            return;
           if (e.key === "ArrowRight" || e.key === " ") {
             e.preventDefault();
             go(state.i + 1);
@@ -1425,12 +1810,15 @@
           if (!MODES.includes(mode))
             throw new Error("mode must be one of " + MODES.join(", "));
           root.dataset.mode = mode;
+          if (mode.startsWith("video")) sound.off();
+          snd.hidden = !sound.available || mode.startsWith("video");
           slides.forEach(fit);
         }
         function seek(i, ms) {
           state.seeking = true;
           state.playing = false;
           updateButton();
+          sound.sync();
           go(i);
           const el = slides[state.i];
           const t = Math.max(0, Number(ms) || 0);
@@ -1477,6 +1865,9 @@
           },
           get mode() {
             return root.dataset.mode;
+          },
+          get sound() {
+            return sound.available ? sound.phase : "unavailable";
           },
           seek,
           setMode,

@@ -14,14 +14,14 @@ Music is a pure function of the deck's **slide structure**: for each slide, its 
 
 ## Options
 
-| Option                               | What it does                                                                                             |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `--cut full\|short`                  | Which cut to score: all slides (up to 90 s, the default) or the short cut's own six slides (up to 20 s). |
-| `--mood bright\|warm\|night\|punchy` | The style: key and mode, tempo range, chord progressions and instruments. Default: picked from the deck. |
-| `--seed <n>`                         | Another take in the same mood: a different key, chords, motif and patterns. Default: from the deck.      |
-| `--score <file>`                     | Use an edited score instead of composing one (leave `--mood` and `--seed` out).                          |
-| `--print-score`                      | Print the score as JSON on stdout (and write no WAV unless `--out` is also given).                       |
-| `--out <file.wav>`                   | Where to write the WAV; a folder gets `wrapped-music.wav`.                                               |
+| Option                               | What it does                                                                                                                                                                                                                 |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--cut full\|short\|deck`            | Which cut to score: all slides (up to 90 s, the default), the short cut's own six slides (up to 20 s), or `deck`: every slide held for its own time with nothing scaled down, which is the score the interactive deck plays. |
+| `--mood bright\|warm\|night\|punchy` | The style: key and mode, tempo range, chord progressions and instruments. Default: picked from the deck.                                                                                                                     |
+| `--seed <n>`                         | Another take in the same mood: a different key, chords, motif and patterns. Default: from the deck.                                                                                                                          |
+| `--score <file>`                     | Use an edited score instead of composing one (leave `--mood` and `--seed` out).                                                                                                                                              |
+| `--print-score`                      | Print the score as JSON on stdout (and write no WAV unless `--out` is also given).                                                                                                                                           |
+| `--out <file.wav>`                   | Where to write the WAV; a folder gets `wrapped-music.wav`.                                                                                                                                                                   |
 
 The same deck, mood and seed always give the same samples.
 
@@ -50,3 +50,7 @@ Easy edits: take layers out of a slide (a quiet moment), change `mood` or `key` 
 ## Loudness
 
 The music is rendered, measured (ITU-R BS.1770 loudness, with its own meter in `scripts/music/engine.mjs`), given one gain to reach **-14 LUFS**, and run through a look-ahead limiter so no sample passes **-2 dBFS**. The gain is stored in `master.gainDb`. Editing a score and passing it with `--score` measures it again, so an edited score is always at the same level. To check it yourself: `ffmpeg -i wrapped-music.wav -af ebur128=peak=true -f null -`.
+
+## In the deck
+
+`render` composes the `deck` score for the deck's slides and inlines it, with the engine, in the deck's one script. A round speaker button beside the pause button turns it on; it is off until tapped, restarts at each slide's downbeat when the viewer moves, pauses with the deck and is hidden in the video modes. The audit recomputes the score from the slides (`music-parity`), so changing a slide's `data-dur` by hand needs a new `render`. `render --no-sound` leaves the button out. The choice is not remembered and there is no volume control.

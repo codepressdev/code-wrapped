@@ -551,6 +551,9 @@ export declare function render(options: {
   year?: string | number;
   template?: string;
   "media-manifest"?: string;
+  /** false (or "no-sound") leaves the deck without its sound button and score. */
+  sound?: boolean;
+  "no-sound"?: boolean;
 }): { html: string; slides: number; warnings: string[]; media: string[] };
 export declare function parseHtmlSurfaces(html: string): HtmlSurfaces;
 /** The deck gate: number parity, media gate and leak scan. Reused by the video export. */
@@ -774,6 +777,13 @@ export interface MusicCommandResult {
 }
 /** Composes original music from the deck's slide structure only and writes a WAV. */
 export declare function music(options: CliOptions): MusicCommandResult;
+/**
+ * The score a deck plays: composed from its slides, each held for its own
+ * data-dur with nothing capped, and leveled. Null when the slides cannot be scored.
+ */
+export declare function deckMusicScore(
+  slides: DeckSlide[],
+): import("./music/engine.mjs").Score | null;
 export declare function scaleDurations(
   durations: number[],
   options?: { capMs?: number; floorMs?: number },

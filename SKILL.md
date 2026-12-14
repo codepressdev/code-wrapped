@@ -172,13 +172,14 @@ Watch the files before handing them over. Never upload or post them unless the p
 
 ### Original music
 
-`video` already carries it. `node "$W" music --html ./wrapped-dist/index.html --out wrapped-music.wav` writes the same score as a WAV to listen to before recording (no ffmpeg, no download). Read `references/music.md` to pick a mood and seed or edit the score. It reads only the slide structure, never the deck's words or stats, and you cannot hear it: give the person the files to listen to.
+`video` already carries it. `node "$W" music --html ./wrapped-dist/index.html --out wrapped-music.wav` writes the same score as a WAV to listen to before recording (no ffmpeg, no download). Read `references/music.md` to pick a mood and seed or edit the score. It reads only the slide structure, never the deck's words or stats, and you cannot hear it: give the person the files to listen to. The deck itself carries the score behind a sound button (see Hand over); `--cut deck` prints that score.
 
 ## 7. Hand over
 
 Give the person the path to `index.html`, say which edition it is and what privacy each group had, and tell them:
 
 - tap the right or left side (or press the arrow keys or Space) to move, hold to pause, press `k` to pause or play;
+- the round speaker button beside pause turns on the deck's original music; it is off until tapped (`render --no-sound` leaves it out);
 - the file works offline and can be hosted anywhere as a static page;
 - only `index.html` and `favicon.svg` (and, if they made them, the files from `video`) are meant to be shared: `raw_context.json`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done.
 
@@ -188,6 +189,6 @@ The deck exposes `window.__wrapped`:
 
 - `slideCount` and `durations` (ms per slide);
 - `seek(slideIndex, ms)`, which pauses autoplay and sets every animation, count-up and canvas to that time, so the same `(slideIndex, ms)` always draws the same frame; it returns a promise that resolves when the frame is ready;
-- `setMode('interactive' | 'video' | 'video-safe')`: `video` hides the pause button and tap hints; `video-safe` also keeps text out of the top 12% and bottom 20% of the frame, where social apps draw their own controls.
+- `setMode('interactive' | 'video' | 'video-safe')`: `video` hides the pause button, the sound button and tap hints; `video-safe` also keeps text out of the top 12% and bottom 20% of the frame, where social apps draw their own controls.
 
 The audit is exported as `auditDeck({ html, stats, manifest, mediaManifest })` for scripts that check a deck before recording it.

@@ -98,6 +98,8 @@ node scripts/code_wrapped.mjs music --html index.html --out wrapped-music.wav
 
 The `music` command composes an original score for the deck's slide timing and writes a 48 kHz stereo WAV at -14 LUFS. Nothing is downloaded or sampled, and it needs no ffmpeg. It reads only each slide's kind, hold time and whether it counts a number up, never the deck's words or stats. `--mood bright|warm|night|punchy` and `--seed` change the take; `--print-score` writes the score as JSON to edit and pass back with `--score`. See [references/music.md](./references/music.md).
 
+The interactive deck plays the same score: `render` inlines it with the engine, and a round speaker button beside pause turns it on (off until tapped, hidden in the video modes). `music --cut deck` prints that score and `render --no-sound` leaves the button out.
+
 ## What is in this repository
 
 | Path                          | What                                                      |
