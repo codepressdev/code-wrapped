@@ -1,0 +1,816 @@
+export type Privacy = "full" | "generalized" | "metrics-only";
+export type Visibility = "public" | "private" | "local";
+export type StatFormat = "int" | "pct" | "x" | "hour" | "text";
+export type WrappedMode = "interactive" | "video" | "video-safe";
+
+export declare const SKILL_DIR: string;
+export declare const TEMPLATE_PATH: string;
+export declare const SCHEMA_VERSION: number;
+export declare const PRIVACY_MODES: readonly Privacy[];
+export declare const AUDIT_FAIL_EXIT: number;
+export declare const DEFAULT_SIZE_CAP_BYTES: number;
+export declare const WEEKDAY_NAMES: readonly string[];
+export declare const MONTH_NAMES: readonly string[];
+export declare const AGENT_IDENTITIES: ReadonlyArray<{
+  name: string;
+  match: RegExp;
+}>;
+export declare const STAT_FORMATS: readonly StatFormat[];
+export declare const SLIDE_KINDS: readonly string[];
+export declare const USAGE: string;
+
+export declare class WrappedError extends Error {
+  exitCode: number;
+  constructor(message: string, exitCode?: number);
+}
+
+/** CLI-style options: `--key value` becomes `{ key: "value" }`. */
+export type CliOptions = Record<
+  string,
+  string | boolean | string[] | undefined
+>;
+
+export interface ZonedParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  /** 0 = Monday … 6 = Sunday */
+  weekday: number;
+  date: string;
+  md: string;
+}
+
+export interface Identity {
+  emails: string[];
+  logins: string[];
+  matchesEmail(email: string): boolean;
+  matchesLogin(login: string): boolean;
+  matchesCommit(commit: {
+    author_email?: string;
+    author_logins?: string[];
+    body?: string;
+  }): "author" | "co-author" | null;
+}
+
+/** A merged pull request, in the shape `gh pr list --json` gives. */
+export interface GhPull {
+  number: number;
+  title: string;
+  body?: string;
+  mergedAt: string;
+  headRefName?: string;
+  author: { login: string } | null;
+  mergedBy?: { login: string } | null;
+  labels?: Array<{ name: string }>;
+  milestone?: { title: string } | null;
+  files?: Array<{ path: string; additions: number; deletions: number }>;
+  commits?: Array<{
+    oid: string;
+    messageHeadline: string;
+    messageBody: string;
+    authoredDate: string;
+    authors: Array<{ email: string; name: string; login: string | null }>;
+  }>;
+}
+export interface GhSource {
+  kind: string;
+  viewer(): { login: string | null } | null;
+  contributions(year: number): Array<Record<string, unknown>>;
+  repo(slug: string): Record<string, unknown> | null;
+  pulls(
+    slug: string,
+    range: { since: string; until: string; authors: string[] },
+  ): GhPull[];
+  releases(slug: string): Array<Record<string, unknown>>;
+  pullHtml(slug: string, number: number): { body_html?: string } | null;
+  releaseHtml(slug: string, tag: string): { body_html?: string } | null;
+  download(url: string): Promise<Buffer>;
+}
+
+export interface Deps {
+  now?: string | number | Date;
+  runGit?: (args: string[]) => string;
+  runGh?: (args: string[]) => string;
+  ghSource?: GhSource;
+  ffmpegPath?: string | null;
+  runFfmpeg?: (args: string[]) => string;
+  log?: (line: string) => void;
+}
+
+export interface GroupSpec {
+  name: string;
+  slug: string;
+  selector: string;
+  privacy: Privacy | null;
+}
+
+export interface RawRepo {
+  id: string;
+  slug: string;
+  name: string;
+  owner: string | null;
+  path: string | null;
+  visibility: Visibility;
+  sources: string[];
+  group: string | null;
+  privacy: Privacy;
+}
+
+export interface RawCommit {
+  repo: string;
+  sha: string;
+  date: string;
+  author_email: string;
+  subject: string;
+  files: Array<[string, number, number]>;
+  agents: string[];
+  via: "author" | "co-author";
+}
+
+export interface RawPr {
+  repo: string;
+  number: number;
+  title: string;
+  merged_at: string;
+  author: string;
+  merged_by: string;
+  head_ref: string;
+  labels: string[];
+  milestone: string | null;
+  files: Array<[string, number, number]>;
+  commit_shas: string[];
+  agents: string[];
+  source: "gh" | "git";
+}
+
+export interface RawBuild {
+  id: string;
+  repo: string;
+  key: string;
+  key_label: string;
+  title: string;
+  pr_numbers: number[];
+  pr_titles: string[];
+  pr_count: number;
+  first: string;
+  last: string;
+  releases: string[];
+  agent_prs: number;
+  score: number;
+}
+
+export interface RawContext {
+  schema_version: number;
+  kind: "code-wrapped-raw-context";
+  local_only: true;
+  year: number;
+  first_year: number;
+  cutoff: string;
+  timezone: string;
+  generated_at: string;
+  identity: { emails: string[]; logins: string[] };
+  groups: GroupSpec[];
+  default_privacy: Privacy | null;
+  redact_terms: string[];
+  repos: RawRepo[];
+  commits: RawCommit[];
+  prs: RawPr[];
+  releases: Array<{
+    repo: string;
+    tag: string;
+    date: string;
+    name?: string;
+    source: string;
+  }>;
+  emails_seen: string[];
+  builds: RawBuild[];
+}
+
+export interface DeckTrack {
+  id: string;
+  label: string | null;
+  kind: "named" | "alias" | "belt";
+  count: number;
+  share_pct: number;
+}
+
+export interface DeckBuild {
+  id: string;
+  title: string | null;
+  label: string | null;
+  track: string | null;
+  privacy: Privacy;
+  pr_count: number;
+  agent_prs: number;
+  release_count: number;
+  releases: string[];
+  first: string;
+  last: string;
+  span_label: string;
+}
+
+export interface DeckStats {
+  schema_version: number;
+  kind: "code-wrapped-deck-stats";
+  year: number;
+  cutoff: string;
+  timezone: string;
+  edition: {
+    slug: string;
+    name: string;
+    scope_line: string;
+    public_only: boolean;
+    privacy_modes: Privacy[];
+  };
+  shipping_unit: "prs" | "commits";
+  unit_label: string;
+  totals: {
+    merged_prs: number;
+    commits: number;
+    shipped_builds: number;
+    releases: number;
+    codebases: number;
+    active_days: number;
+  };
+  ytd: {
+    cutoff: string;
+    by_year: Record<string, number>;
+    current: number;
+    previous: number;
+    pace: number | null;
+    days_to_go: number;
+  };
+  releases: {
+    total: number;
+    by_month: number[];
+    labels: Array<{ tag: string; month: number }>;
+    every_n_days: number | null;
+  };
+  streak: {
+    days: number;
+    start: string | null;
+    end: string | null;
+    start_label: string | null;
+    end_label: string | null;
+  };
+  calendar: { daily: number[] };
+  weekday: {
+    counts: number[];
+    shares_pct: number[];
+    top_index: number;
+    top_name: string;
+    top_share_pct: number;
+  };
+  biggest_week: {
+    count: number;
+    start: string | null;
+    start_label: string | null;
+    by_day: number[];
+  };
+  hours: {
+    counts: number[];
+    peak_hour: number;
+    peak_label: string;
+    peak_share_pct: number;
+    after_9pm_pct: number;
+  };
+  languages: {
+    list: Array<{ name: string; lines: number; share_pct: number }>;
+    top_name: string | null;
+    top_share_pct: number;
+    second_name: string | null;
+    second_share_pct: number;
+  };
+  agents: {
+    merged_prs_with_agent: number;
+    share_pct: number;
+    commits_with_agent: number;
+    commit_share_pct: number;
+    names: string[];
+  };
+  tracks: DeckTrack[];
+  where: { top_label: string | null; top_share_pct: number };
+  builds: DeckBuild[];
+}
+
+export interface RedactionManifest {
+  schema_version: number;
+  edition: string;
+  terms: Array<{ term: string; reason: string }>;
+  emails: string[];
+  paths: { absolute: string[]; files: string[] };
+  sha_prefixes: string[];
+  regexes: Array<{ name: string; pattern: string; flags: string }>;
+  skipped_generic_names: string[];
+  dropped_overlapping_terms: string[];
+}
+
+export interface MediaItem {
+  id: string;
+  build: string;
+  repo_visibility: Visibility;
+  privacy: Privacy;
+  kind: "image" | "clip";
+  treatment: "crisp" | "frosted";
+  approved: boolean;
+  sha256: string;
+  original_sha256: string;
+  bytes: number;
+  file: string;
+  mime: string;
+}
+
+export interface MediaManifest {
+  schema_version: number;
+  edition: string;
+  skipped?: string;
+  items: MediaItem[];
+}
+
+export interface StoryNumber {
+  stat: string;
+  format?: StatFormat;
+  offset?: number;
+  prefix?: string;
+  suffix?: string;
+}
+
+export interface StoryVisual {
+  type?: "frame" | "scan" | "clip" | "replay" | "html" | "drawing";
+  media?: string;
+  device?: "browser" | "phone";
+  html?: string;
+  title?: string;
+  lines?: string[];
+  style?: "terminal" | "checks";
+}
+
+export interface StorySlide {
+  kind: string;
+  build?: string;
+  lead?: string;
+  number?: StoryNumber | string | null;
+  sentence?: string;
+  visual?: StoryVisual;
+  media?: string[];
+  captions?: string[];
+  chips?: string[];
+  bg?: string;
+  ink?: string;
+  text_ink?: string;
+  duration_ms?: number;
+}
+
+export interface Stories {
+  name?: string;
+  slides: StorySlide[];
+}
+
+export interface AuditFinding {
+  check: "leak" | "parity" | "media" | "structure" | "offline";
+  rule: string;
+  match: string;
+  where: string;
+  detail: string;
+  media_id?: string | null;
+}
+
+export interface AuditResult {
+  ok: boolean;
+  findings: AuditFinding[];
+}
+
+export interface EditionPlan {
+  slug: string;
+  name: string;
+  repos: Record<
+    string,
+    {
+      privacy: Privacy;
+      label: string | null;
+      visibility: Visibility;
+      group: string | null;
+    }
+  >;
+  public_only: boolean;
+  privacy_modes: Privacy[];
+  scope_line: string;
+}
+
+export interface HtmlSurfaces {
+  texts: string[];
+  comments: string[];
+  attrs: Array<{ tag: string; name: string; value: string }>;
+  styles: string[];
+  scripts: string[];
+  elements: Array<{
+    tag: string;
+    attrs: Array<{ name: string; value: string }>;
+  }>;
+}
+
+export declare function parseCsv(value: unknown): string[];
+export declare function slugify(value: string): string;
+export declare function sha256(buffer: Buffer | string): string;
+export declare function readJson<T = unknown>(file: string): T;
+export declare function writeJson(file: string, value: unknown): string;
+export declare function escapeHtml(value: unknown): string;
+export declare function jsonForScript(value: unknown): string;
+export declare function decodeEntities(value: string): string;
+export declare function makeZoner(
+  timezone?: string,
+): (iso: string) => ZonedParts | null;
+export declare function hourLabel(hour: number): string;
+export declare function runBinary(
+  bin: string,
+  args: string[],
+  options?: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    encoding?: BufferEncoding;
+  },
+): string;
+export declare function findOnPath(
+  name: string,
+  env?: NodeJS.ProcessEnv,
+): string | null;
+export declare function findLocalRepos(dirs: string[]): string[];
+export declare function parseRemoteSlug(url: string): string | null;
+export declare function readLocalRepo(
+  dir: string,
+  window: { since: string; until: string; authors?: string[] },
+  runGit?: (args: string[]) => string,
+): {
+  commits: Array<Record<string, unknown>>;
+  tags: Array<{ tag: string; date: string }>;
+  defaultEmail: string;
+};
+export declare function parseCoAuthors(
+  message: string,
+): Array<{ name: string; email: string }>;
+export declare function agentsIn(
+  coAuthors: Array<{ name: string; email: string }>,
+): string[];
+export declare function buildIdentity(input?: {
+  authors?: string[];
+  viewerLogin?: string | null;
+  defaultEmails?: string[];
+}): Identity;
+export interface RetryOptions {
+  attempts?: number;
+  sleep?: (ms: number) => void;
+  /** Progress lines; stderr by default. */
+  log?: (line: string) => void;
+}
+/** Wraps a gh runner so HTTP 5xx and timeouts are retried with backoff. */
+export declare function retryingGh(
+  runGh: (args: string[]) => string,
+  options?: RetryOptions,
+): (args: string[]) => string;
+export declare function createGhCliSource(
+  runGh?: (args: string[]) => string,
+  retry?: RetryOptions,
+): GhSource;
+export declare function createFixtureSource(
+  fixture: Record<string, unknown>,
+  baseDir?: string,
+): GhSource;
+export declare function discover(
+  options?: CliOptions,
+  deps?: Deps,
+): {
+  year: number;
+  viewer: string | null;
+  repos: Array<{
+    slug: string;
+    name: string;
+    owner: string | null;
+    path: string | null;
+    visibility: Visibility;
+    /** Contributions this year; null when GitHub hides the private activity. */
+    activity: number | null;
+    suggested_group: string;
+  }>;
+};
+export declare function parseGroupSpec(spec: string): GroupSpec;
+export declare function matchSelector(
+  selector: string,
+  repo: {
+    slug: string;
+    owner?: string | null;
+    visibility: string;
+    path?: string | null;
+  },
+): boolean;
+export declare function collect(options: CliOptions, deps?: Deps): RawContext;
+export declare function clusterBuilds(
+  raw: Omit<RawContext, "builds">,
+  zone?: (iso: string) => ZonedParts | null,
+): RawBuild[];
+export declare function languageOf(filePath: string): string | null;
+export declare function computeEditionStats(
+  raw: RawContext,
+  edition: EditionPlan,
+): Omit<
+  DeckStats,
+  "schema_version" | "kind" | "year" | "cutoff" | "timezone" | "edition"
+>;
+export declare function termVariants(term: string): string[];
+export declare function planEditions(
+  raw: RawContext,
+  options?: { splitByGroup?: boolean },
+): EditionPlan[];
+export declare function buildRedactionManifest(
+  raw: RawContext,
+  edition: EditionPlan,
+): RedactionManifest;
+export declare function createLeakScanner(
+  manifest: RedactionManifest | null,
+): (
+  text: string,
+  options?: { where?: string; colorSafe?: boolean },
+) => AuditFinding[];
+export declare function sanitize(options: CliOptions): {
+  editions: Array<{
+    slug: string;
+    dir: string;
+    scope_line: string;
+    privacy_modes: Privacy[];
+  }>;
+};
+export declare function resolveStat(stats: unknown, statPath: string): unknown;
+export declare function formatStat(value: unknown, format?: StatFormat): string;
+export declare function validateVisualHtml(html: string): string;
+export declare function defaultStories(stats: DeckStats): Stories;
+export declare function render(options: {
+  stats: string | DeckStats;
+  out: string;
+  stories?: string | Stories;
+  name?: string;
+  year?: string | number;
+  template?: string;
+  "media-manifest"?: string;
+}): { html: string; slides: number; warnings: string[]; media: string[] };
+export declare function parseHtmlSurfaces(html: string): HtmlSurfaces;
+/** The deck gate: number parity, media gate and leak scan. Reused by the video export. */
+export declare function auditDeck(input: {
+  html: string;
+  stats: DeckStats | Record<string, unknown>;
+  manifest?: RedactionManifest | null;
+  mediaManifest?: MediaManifest | null;
+  sizeCapBytes?: number;
+}): AuditResult;
+export declare function audit(options: CliOptions): AuditResult;
+/** Pixel size of an image (PNG, JPEG, GIF, WebP) or MP4 clip from its header; null when unknown. */
+export declare function mediaSize(
+  bytes: Uint8Array,
+): { width: number; height: number } | null;
+export declare function extractMediaUrls(
+  bodyHtml: string | undefined | null,
+): Array<{ url: string; kind: "image" | "clip"; demo: boolean }>;
+export declare function sniffMedia(
+  buf: Buffer,
+): { kind: "image" | "clip"; ext: string } | null;
+export declare function media(
+  options: CliOptions,
+  deps?: Deps,
+): Promise<{
+  skipped: string | null;
+  candidates: string[];
+  editions: Array<{ slug: string; items: number }> | string[];
+}>;
+export declare function parseArgs(argv: string[]): {
+  command: string | undefined;
+  positional: string[];
+  options: CliOptions;
+};
+export declare function runCli(
+  argv: string[],
+  io?: {
+    stdout?: { write(chunk: string): unknown };
+    stderr?: { write(chunk: string): unknown };
+  },
+  deps?: Deps & VideoDeps,
+): Promise<number>;
+
+// ------------------------------------------------------------ media download
+
+export declare const MEDIA_MAX_BYTES: number;
+export declare const MEDIA_MAX_REDIRECTS: number;
+/** True for https URLs on github.com or *.githubusercontent.com only. */
+export declare function isGithubMediaUrl(url: string): boolean;
+export declare function downloadMedia(
+  url: string,
+  options?: {
+    fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
+    maxBytes?: number;
+    maxRedirects?: number;
+    timeoutMs?: number;
+  },
+): Promise<Buffer>;
+
+// --------------------------------------------------------------------- video
+
+export type VideoCut = "full" | "short" | "feed";
+export declare const VIDEO_FILES: Readonly<{
+  full: "wrapped-9x16.mp4";
+  short: "wrapped-9x16-short.mp4";
+  feed: "wrapped-4x5.mp4";
+  cover: "cover.png";
+  caption: "caption.txt";
+}>;
+export declare const VIDEO_CUTS: readonly VideoCut[];
+export declare const MISSING_TOOL_EXIT: number;
+
+/** One slide of a rendered deck, as the recorder reads it. */
+export interface DeckSlide {
+  index: number;
+  kind: string;
+  durationMs: number;
+  bg: string;
+  number: number | null;
+  html: string;
+}
+export interface FrameSegment {
+  slide: number;
+  kind: string;
+  bg: string;
+  firstFrame: number;
+  frames: number;
+  /** The slide time, in ms, of each frame. */
+  times: number[];
+}
+export interface FramePlan {
+  fps: number;
+  frames: number;
+  durationMs: number;
+  segments: FrameSegment[];
+}
+export interface CutPlan extends FramePlan {
+  cut: string;
+  picks: number[];
+}
+
+/** One browser tab showing the deck. */
+export interface DeckTab {
+  seek(slideIndex: number, ms: number): Promise<unknown>;
+  capture(): Promise<Buffer>;
+}
+export interface DeckDriver {
+  info: { slideCount: number; durations: number[] };
+  tabs: DeckTab[];
+  setMode(mode: WrappedMode): Promise<unknown>;
+  hideProgress(): Promise<unknown>;
+  kill?(): void | Promise<unknown>;
+  close(): Promise<void>;
+}
+export interface FrameEncoder {
+  write(frame: Buffer): Promise<void>;
+  end(): Promise<void>;
+  /** Stops the encoder and resolves once it has exited. */
+  abort?(): void | Promise<void>;
+  /** Immediate stop, used when the process itself is interrupted; resolves on exit. */
+  kill?(): void | Promise<unknown>;
+}
+export interface VideoDeps {
+  log?: (line: string) => void;
+  /** null means "not found"; leave out to search this machine. */
+  chromePath?: string | null;
+  ffmpegPath?: string | null;
+  platform?: NodeJS.Platform;
+  tabs?: number;
+  openDeck?: (options: {
+    chromePath: string;
+    htmlFile: string;
+    userDataDir: string;
+    viewport: { width: number; height: number };
+    tabs: number;
+    /** Receives an immediate stop for the browser, which resolves once it has exited. */
+    onChild?: (stop: () => unknown) => void;
+  }) => Promise<DeckDriver>;
+  spawnEncoder?: (args: string[]) => FrameEncoder;
+  /** Stands in for fs.renameSync when files are put into --out. */
+  rename?: (from: string, to: string) => void;
+}
+export declare function publishOutputs(
+  fromDir: string,
+  names: string[],
+  outDir: string,
+  options?: { rename?: (from: string, to: string) => void },
+): void;
+/** Sets the exit code from `work`; exits 1 if the process drains first. */
+export declare function exitWhenSettled(work: Promise<number>): Promise<void>;
+/** A DevTools client over a WebSocket-like object. */
+export interface CdpClient {
+  send(method: string, params?: object, sessionId?: string): Promise<unknown>;
+  once(method: string, sessionId?: string): Promise<unknown>;
+  /** Fails every waiting and later call (the browser exited). */
+  abort(why: string): void;
+  close(): void;
+}
+export declare function cdpClient(
+  socket: Pick<WebSocket, "send" | "close" | "addEventListener">,
+  options?: { timeoutMs?: number },
+): CdpClient;
+export declare function spawnEncoder(
+  ffmpegPath: string,
+  args: string[],
+  options?: { forceAfterMs?: number },
+): Required<FrameEncoder> & { pid: number | undefined };
+export interface Caption {
+  text: string;
+  caption: string;
+  altText: string;
+  hashtags: string[];
+  scanText: string;
+}
+export type VideoResult =
+  | {
+      ok: true;
+      files: string[];
+      cuts: Record<
+        string,
+        { seconds: number; slides: number[]; frames: number }
+      >;
+      caption: Caption;
+    }
+  | { ok: false; stage: "deck" | "caption"; findings: AuditFinding[] };
+
+export declare function video(
+  options: CliOptions,
+  deps?: VideoDeps,
+): Promise<VideoResult>;
+export declare function readSlides(html: string): DeckSlide[];
+export declare function scaleDurations(
+  durations: number[],
+  options?: { capMs?: number; floorMs?: number },
+): number[];
+export declare function shortCutSlides(slides: DeckSlide[]): number[];
+export declare function slideTimeAt(
+  showMs: number,
+  holdMs: number,
+  pageMs: number,
+): number;
+export declare function framesFor(holds: number[], fps?: number): number[];
+export declare function cutPlan(
+  slides: DeckSlide[],
+  cut: "full" | "short",
+  options?: { fps?: number },
+): CutPlan;
+export declare function frameList(
+  plan: FramePlan,
+): Array<{ slide: number; t: number }>;
+export declare function recordCut(options: {
+  tabs: DeckTab[];
+  plan: FramePlan;
+  encoder: FrameEncoder;
+  onProgress?: (done: number, total: number) => void;
+  ahead?: number;
+}): Promise<number>;
+export declare function stripPngMetadata(png: Buffer): Buffer;
+export declare function encodeArgs(options: {
+  fps: number;
+  durationMs: number;
+  segments: Array<Pick<FrameSegment, "bg" | "firstFrame" | "frames">>;
+  outputs: Array<{ file: string; aspect: "9x16" | "4x5" }>;
+  audio?: string | null;
+}): string[];
+export declare function audioLengthMs(
+  durationMs: number,
+  sampleRate?: number,
+): number;
+export declare function buildCaption(
+  slides: DeckSlide[],
+  options?: { year?: number | string | null },
+): Caption;
+export declare function slideText(slideHtml: string): string[];
+export declare function findChrome(options?: {
+  explicit?: string | null;
+  env?: Record<string, string | undefined>;
+  platform?: NodeJS.Platform;
+  exists?: (p: string) => boolean;
+  onPath?: (name: string) => string | null;
+}): string | null;
+export declare function chromeArgs(
+  userDataDir: string,
+  options?: { platform?: NodeJS.Platform; isRoot?: boolean },
+): string[];
+export declare function toolGuidance(
+  missing: Array<"chrome" | "ffmpeg">,
+  platform?: NodeJS.Platform,
+): string;
+
+/** The deterministic playback hook assets/template.html exposes as window.__wrapped. */
+export interface WrappedHook {
+  readonly slideCount: number;
+  readonly durations: readonly number[];
+  readonly index: number;
+  readonly mode: WrappedMode;
+  seek(slideIndex: number, ms: number): Promise<void>;
+  setMode(mode: WrappedMode): void;
+  play(): void;
+  pause(): void;
+  next(): void;
+  prev(): void;
+}

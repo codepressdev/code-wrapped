@@ -1,0 +1,149 @@
+/**
+ * caption.txt: a post caption, alt text and hashtags, made only from words
+ * already on the deck's slides. Nothing is read from attributes, data or
+ * the stats file, so the caption can say nothing the deck does not show.
+ */
+
+/** X's limit for a standard post, the shortest of the big networks. */
+export const CAPTION_MAX = 280;
+export const ALT_TEXT_MAX = 1000;
+
+const NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+
+function decode(s) {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+    if (e[0] === "#")
+      return String.fromCodePoint(
+        e[1] === "x" || e[1] === "X"
+          ? parseInt(e.slice(2), 16)
+          : Number(e.slice(1)),
+      );
+    return NAMED[e.toLowerCase()] ?? m;
+  });
+}
+
+const INLINE = "span|b|i|em|strong|small|mark|sub|sup|code|kbd|a|tspan";
+
+/** The inner HTML of the slide's text block (`<div class="txt">`), matched to its closing tag. */
+function textBlock(slideHtml) {
+  const html = String(slideHtml ?? "");
+  const open = /<div\b[^>]*\bclass="txt\b[^"]*"[^>]*>/.exec(html);
+  if (!open) return null;
+  const re = /<(\/?)div\b[^>]*>/g;
+  re.lastIndex = open.index + open[0].length;
+  let depth = 1;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) return html.slice(open.index + open[0].length, m.index);
+  }
+  return html.slice(open.index + open[0].length);
+}
+
+function toLines(html, inlineSep) {
+  const text = String(html ?? "")
+    .replace(/<(svg|canvas|video|script|style)\b[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(new RegExp(`<\\/?(?:${INLINE})\\b[^>]*>`, "gi"), inlineSep)
+    .replace(/<[^>]+>/g, "\n");
+  return decode(text)
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+/**
+ * The words a slide says, one line per block: its text block (lead, big
+ * number, sentence), or for a slide without one (the opener) all its text.
+ * Chart labels and chips inside visuals are left out. Inline tags join
+ * without a space, as the eye reads them.
+ */
+export function slideText(slideHtml) {
+  const block = textBlock(slideHtml);
+  return toLines(block ?? slideHtml, "");
+}
+
+/** The same words with every tag removed and nothing between them, for the leak scan. */
+export function slideTextJoined(slideHtml) {
+  const block = textBlock(slideHtml);
+  return toLines(block ?? slideHtml, "").join("");
+}
+
+function clipWords(text, max) {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:]+$/, "")}…`;
+}
+
+const sentence = (lines) => {
+  const s = lines.join(" ").replace(/\s+/g, " ").trim();
+  return s && !/[.!?…]$/.test(s) ? `${s}.` : s;
+};
+
+/**
+ * Builds caption.txt from the slides readSlides() found.
+ * Returns { text, caption, altText, hashtags, scanText }.
+ */
+export function buildCaption(slides, { year = null } = {}) {
+  const lines = slides.map((s) => ({ kind: s.kind, lines: slideText(s.html) }));
+  const first = (kind) => lines.find((l) => l.kind === kind)?.lines ?? [];
+  const opener = sentence(first("opener"));
+  const yearTag = /^\d{4}$/.test(String(year ?? "")) ? `#Wrapped${year}` : null;
+  const hashtags = [
+    "#CodeWrapped",
+    "#YearInCode",
+    yearTag,
+    "#BuildInPublic",
+  ].filter(Boolean);
+  const tagLine = hashtags.join(" ");
+
+  const parts = [
+    opener,
+    sentence(first("shipped")),
+    sentence(first("build")),
+  ].filter(Boolean);
+  const room = CAPTION_MAX - tagLine.length - 2;
+  let body = "";
+  for (const p of parts) {
+    const next = body ? `${body} ${p}` : p;
+    if (next.length > room) {
+      if (!body) body = clipWords(p, room);
+      break;
+    }
+    body = next;
+  }
+  const caption = `${body}\n\n${tagLine}`.trim();
+
+  const slideSummaries = lines
+    .map((l, i) => {
+      const words = sentence(l.lines);
+      const shows = /<img\b/i.test(slides[i].html)
+        ? " (a screenshot)"
+        : /<video\b/i.test(slides[i].html)
+          ? " (a short clip)"
+          : "";
+      return words ? `${words.replace(/\.$/, "")}${shows}.` : "";
+    })
+    .filter(Boolean)
+    .map((s, i) => `${i + 1}. ${s}`);
+  const altText = clipWords(
+    `A ${slides.length}-slide story video. ${slideSummaries.join(" ")}`,
+    ALT_TEXT_MAX,
+  );
+
+  const text = [
+    "Caption",
+    caption,
+    "",
+    "Alt text (for the video)",
+    altText,
+    "",
+    "Hashtags",
+    tagLine,
+    "",
+  ].join("\n");
+  // What the leak scan reads: the file, plus the source words with tags removed.
+  const scanText = [text, ...slides.map((s) => slideTextJoined(s.html))].join(
+    "\n",
+  );
+  return { text, caption, altText, hashtags, scanText };
+}

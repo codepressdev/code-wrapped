@@ -1,0 +1,40 @@
+name: CI
+
+# The self-test on Linux, macOS and Windows with Node 24 and git, nothing
+# installed, as a person who clones the skill would run it. This file is
+# synced from upstream; the same self-test runs there on this tree before
+# every sync.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    name: Self-test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Self-test
+        run: |
+          node --version
+          git --version
+          node scripts/selftest.mjs

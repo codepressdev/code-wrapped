@@ -1,0 +1,189 @@
+---
+name: code-wrapped
+description: "Turn your year of commits and merged PRs into a shareable 9:16 story deck (offline index.html, plus a social video), with shipped work first. Privacy per repo group (full, generalized or metrics-only); an audit blocks leaks. Triggers: 'code wrapped', 'year in code', 'shipping wrapped', 'github wrapped', 'my year wrapped', '/code-wrapped'."
+user_invocable: true
+---
+
+# Code Wrapped
+
+Turn a year of commits and merged pull requests into a story the person wants to share: a phone-shaped, tap-through deck of full-bleed slides. **Shipped work comes first.** Each thing they built gets its own slide, told as what it lets people do, shown with a screenshot, a short clip or a replay of it working. The numbers (streaks, busiest week, peak hour, languages, agents) come after and stay short.
+
+Everything runs on this machine. Raw data never leaves it, and only the final `index.html` is meant to be shared.
+
+```
+discover → collect → sanitize → media → (write stories.json) → render → audit → (video)
+```
+
+All commands live in one script with no dependencies (Node 24 or newer):
+
+```bash
+W="<this skill's folder>/scripts/code_wrapped.mjs"
+node "$W" help
+```
+
+## 1. Ask, then discover
+
+Ask only what you cannot find out:
+
+1. **Which year?** Default: this year, compared through today's date against earlier years.
+2. **Which work, and how private?** Run `discover` first, then propose groups:
+
+```bash
+node "$W" discover --dirs ~/code,~/work --gh --author sam@example.com,samgh
+```
+
+It lists the local repos under those folders and the repos gh knows the person contributed to this year (`--orgs` narrows to some organizations), each with its visibility, its activity for the year and a suggested group. When an organization hides private activity from GitHub's contribution counts, `discover` finds those repos through pull request search instead; on a busy account that takes a minute or two. Propose a grouping and a privacy mode per group, and let the person correct it:
+
+| Mode           | What the deck shows                                                                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `full`         | Repo names, build titles, labels, release tags. Media is shown crisp. Use for public or personal work they own.                                 |
+| `generalized`  | The work, told without names: "You built a way to refund part of an order." Repos become "Work" or "Track A". Media is frosted unless approved. |
+| `metrics-only` | Counted in the totals and the charts, never named or described, no media.                                                                       |
+
+Default to `generalized` for anything private or owned by an organization, `full` for public repos the person owns. Never pick `full` for an employer's private repos without the person saying so.
+
+If the person wants a public post and a private version, plan **editions** with `--split-by-group`: each group gets its own deck, and the Public edition never contains private work at all (not even frosted).
+
+## 2. Collect and sanitize
+
+```bash
+node "$W" collect --out ./wrapped-run --year 2026 \
+  --dirs ~/code/rocket,~/work --gh \
+  --author sam@example.com,old@example.com,samgh \
+  --group oss=public:full \
+  --group work=org:acme:generalized \
+  --group side=repo:sam/diary:metrics-only \
+  --redact-terms "Project Falcon,Falcon" --timezone America/Denver
+
+node "$W" sanitize --run-dir ./wrapped-run          # add --split-by-group for editions
+```
+
+- Pass the repos the person chose with `--repos owner/name,...` (plus `--dirs` for local clones) so `collect` does not search everything again. Busy repos are fetched in date windows, so a year of thousands of pull requests still counts every one; it takes a while.
+- `--author` takes every email and handle the person has used. Co-authored commits count; squash merges and merge commits are matched back to their pull requests; the same PR seen locally and on GitHub counts once.
+- Group selectors: `public`, `private`, `org:<name>`, `repo:<owner/name>`, a folder path or glob, or `*`. The last `:segment` is the privacy mode; leave it off for `--default-privacy`.
+- `--redact-terms` adds code names, customers or anything else that must never appear.
+- `collect` writes `raw_context.json`. It holds names, titles, file paths and SHAs. **It stays on this machine.** Never paste it into chat, a deck or a commit.
+- `sanitize` writes, per edition under `editions/<name>/`:
+  - `deck-stats.json`: the only numbers and words a deck may use. Builds in generalized groups have no title; tracks are aliased.
+  - `redaction_manifest.json`: every hidden term, path, email, SHA prefix and pattern the audit will look for. It lists the very names it hides, so it stays on this machine too.
+  - `generalization_brief.json` (local only): for each generalized build, what it was about, so you can write a description that says what it does without naming it. Read it; never copy from it.
+  - `edition_plan.json` (local only).
+
+Check the YTD comparison makes sense: prior years are counted through the same month and day.
+
+## 3. Media
+
+```bash
+node "$W" media --run-dir ./wrapped-run
+```
+
+Pulls images and short clips from merged PR descriptions (a `Demo` section first, badges skipped), converts them with ffmpeg (images to ≤900 px, clips to 6 s silent MP4 ≤1.5 MB), and writes a `contact-sheet.html` of every candidate. Media from generalized private work is **frosted** (blurred) by default.
+
+**Show the person the contact sheet before using anything.** They pick what goes in. To show a private item crisp, they must approve it by id:
+
+```bash
+node "$W" media --run-dir ./wrapped-run --approve b2-1,b4-1
+```
+
+Only approve after they have looked at the crisp image and said it shows nothing confidential (customer names, internal URLs, dashboards with real numbers). Work media is never used in a Public edition.
+
+If ffmpeg is missing, `media` says so and skips. The deck still renders with drawn visuals and still passes audit. Tell the person how to install it (`brew install ffmpeg`, `sudo apt install ffmpeg`, or `winget install ffmpeg`) if they want real screenshots.
+
+## 4. Write the stories
+
+Read `references/story-catalog.md` before writing. It has the 16 slide archetypes, how to tell each build as a story, the visual options, and the confidentiality rewriting rules.
+
+Write `stories.json` next to the edition:
+
+```json
+{
+  "name": "Sam",
+  "slides": [
+    { "kind": "opener" },
+    { "kind": "shipped" },
+    {
+      "kind": "build",
+      "build": "b1",
+      "lead": "You built a way to refund part of an order, with every cent accounted for.",
+      "visual": { "type": "frame", "media": "b1-1" }
+    },
+    {
+      "kind": "build",
+      "build": "b2",
+      "visual": {
+        "type": "replay",
+        "title": "Live from your desktop",
+        "lines": ["$ rocket launch --dry-run", "checks passed ✓"]
+      }
+    },
+    {
+      "kind": "more",
+      "media": ["b3-1", "b4-1"],
+      "chips": ["Dark mode", "Search"]
+    },
+    { "kind": "ytd" },
+    { "kind": "streak" },
+    { "kind": "receipt" }
+  ]
+}
+```
+
+Rules the renderer enforces:
+
+- **Numbers come only from `deck-stats.json`.** Put a number in copy as `{{path|format}}` (formats: `int`, `pct`, `x`, `hour`, `text`), e.g. `"{{builds.b1.pr_count}} pull requests, {{builds.b1.span_label|text}}."`. The big number is `"number": { "stat": "streak.days" }` (optional `format`, `prefix`, `suffix`, `offset`). Never type a number by hand.
+- Any slot you leave out gets sensible default copy, so `{ "kind": "weekday" }` is a complete slide.
+- `visual.type`: `frame` (browser or `"device": "phone"`), `scan` (frame with a check sweep and a PASS stamp), `clip`, `replay` (`style: "terminal"` or `"checks"`, up to 8 lines), `html` (inline SVG only, no scripts, links or external URLs), or leave it out for a drawn illustration.
+- Colors are optional 6-digit hex in `bg`, `ink`, `text_ink`.
+
+## 5. Render, look, audit
+
+```bash
+node "$W" render --stats ./wrapped-run/editions/all/deck-stats.json \
+  --stories ./wrapped-run/editions/all/stories.json --out ./wrapped-dist
+node "$W" audit --html ./wrapped-dist/index.html \
+  --stats ./wrapped-run/editions/all/deck-stats.json
+```
+
+`render` embeds everything (media as data URIs) into one offline `index.html` plus `favicon.svg`. Media from `media-manifest.json` next to the stats is picked up automatically.
+
+**Look at every slide before calling it done.** Open the deck in a browser at a phone size (390×844) and a short window (382×580). Add `?slide=N` to the address to open slide N (counted from 0). Then run the critique loop in `references/story-catalog.md`: a fresh subagent reviews the screenshots and the copy, you fix what it finds, and you re-render.
+
+`audit` must pass (exit 0) before you hand the deck over. It checks:
+
+- every number on a slide matches `deck-stats.json`, and the embedded data matches too;
+- one script, no event handlers, no external requests, no `javascript:` links;
+- every embedded image or clip is in `media-manifest.json`, frosted or approved as its rules require, and allowed in this edition;
+- no hidden repo name, code name, redact term, email, local path, hidden file path, PR number or commit SHA anywhere: text, attributes, `<meta>`, SVG, or the embedded data.
+
+On exit 2, fix the cause (usually your copy) and re-render. Never edit the manifest to make a finding go away.
+
+## 6. Make the video (when they want to post it)
+
+If the person wants to post their wrap on social apps, record the audited deck as videos. Read `references/video.md` first.
+
+```bash
+node "$W" video --html ./wrapped-dist/index.html \
+  --stats ./wrapped-run/editions/all/deck-stats.json --out ./wrapped-social
+```
+
+It writes `wrapped-9x16.mp4` (Reels, TikTok, Shorts, Stories), `wrapped-9x16-short.mp4` (a 20 s cut), `wrapped-4x5.mp4` (X, LinkedIn and Instagram feed), `cover.png` and `caption.txt`. It audits the deck again first and refuses (exit 2) on any finding, including one only the caption would put together. Without Chrome, Chromium or Edge, or without ffmpeg, it exits 3 and says what to install. Pass `--audio <file>` only with a track the person gave you and has the right to post; otherwise leave it silent and suggest they add music in the app.
+
+Watch the files before handing them over. Never upload or post them unless the person asks.
+
+## 7. Hand over
+
+Give the person the path to `index.html`, say which edition it is and what privacy each group had, and tell them:
+
+- tap the right or left side (or press the arrow keys or Space) to move, hold to pause, press `k` to pause or play;
+- the file works offline and can be hosted anywhere as a static page;
+- only `index.html` and `favicon.svg` (and, if they made them, the files from `video`) are meant to be shared: `raw_context.json`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done.
+
+## For video export
+
+The deck exposes `window.__wrapped`:
+
+- `slideCount` and `durations` (ms per slide);
+- `seek(slideIndex, ms)`, which pauses autoplay and sets every animation, count-up and canvas to that time, so the same `(slideIndex, ms)` always draws the same frame; it returns a promise that resolves when the frame is ready;
+- `setMode('interactive' | 'video' | 'video-safe')`: `video` hides the pause button and tap hints; `video-safe` also keeps text out of the top 12% and bottom 20% of the frame, where social apps draw their own controls.
+
+The audit is exported as `auditDeck({ html, stats, manifest, mediaManifest })` for scripts that check a deck before recording it.

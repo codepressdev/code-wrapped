@@ -1,0 +1,6 @@
+# Scratch runs, decks and videos made while trying the skill here.
+wrapped-run/
+wrapped-dist/
+wrapped-social/
+node_modules/
+.DS_Store

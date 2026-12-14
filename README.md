@@ -1,0 +1,115 @@
+# Code Wrapped
+
+> **Mirrored from CodePress.** This repository is a one-way mirror, synced on every upstream change. Issues and pull requests are welcome here: see [CONTRIBUTING.md](./CONTRIBUTING.md).
+
+Code Wrapped is an agent skill that turns your year of commits and merged pull requests into a story you can share: a phone-shaped, tap-through deck of full-bleed slides in one offline `index.html`, plus videos for social apps. **Shipped work comes first**: each thing you built gets its own slide, told as what it lets people do. The numbers (streaks, busiest week, peak hour, languages, agents) come after.
+
+<p align="center"><img src="docs/demo.gif" width="320" alt="A short Code Wrapped video: an opener reading Sam's 2025 wrapped, slides for what was shipped, a languages chart and a shipping receipt."></p>
+
+<p align="center"><sub>The 20-second cut, recorded by the <code>video</code> command from the self-test's made-up data.</sub></p>
+
+Everything runs on your machine. Raw data never leaves it; only the final deck (and the videos, if you make them) are meant to be shared.
+
+## Install
+
+Code Wrapped is a folder with a `SKILL.md`. Put it where your agent looks for skills.
+
+**Claude Code**
+
+```bash
+git clone https://github.com/codepressdev/code-wrapped ~/.claude/skills/code-wrapped
+```
+
+Start a new session and type `/code-wrapped`, or ask for "my year in code".
+
+**Codex**
+
+```bash
+git clone https://github.com/codepressdev/code-wrapped ~/.codex/skills/code-wrapped
+```
+
+**Any agent that reads `SKILL.md` skills**: clone the repository into that agent's skills folder. Or point the agent at `SKILL.md` and let it follow the steps; it runs everything through one script.
+
+On Windows, clone into `%USERPROFILE%\.claude\skills\code-wrapped` (or `.codex\skills`).
+
+## Requirements
+
+- **Node 24 or newer** and **git**. Nothing to install: the script has no dependencies.
+- Optional: the [GitHub CLI](https://cli.github.com) (`gh`), signed in, to count merged pull requests and releases, not just local commits.
+- Optional: **ffmpeg**, for screenshots and clips from pull requests and for the videos.
+- Optional: **Chrome, Chromium or Edge**, for the videos.
+
+Without the optional tools the deck still renders, with drawn visuals, and still passes the audit.
+
+## How it works
+
+```
+discover → collect → sanitize → media → (write stories.json) → render → audit → (video)
+```
+
+Your agent runs these steps for you and asks what it cannot find out: which year, and how private each group of repositories is. You can also run the script yourself:
+
+```bash
+node scripts/code_wrapped.mjs help
+```
+
+### Privacy modes
+
+Each group of repositories gets one mode:
+
+| Mode           | What the deck shows                                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `full`         | Repository names, build titles, labels and release tags; media shown crisp. For public or personal work you own.     |
+| `generalized`  | The work, told without names ("You built a way to refund part of an order"). Media is blurred unless you approve it. |
+| `metrics-only` | Counted in the totals and charts, never named or described, no media.                                                |
+
+Private and organization repositories default to `generalized`. With `--split-by-group`, each group gets its own deck, so a public edition never holds private work at all.
+
+`collect` writes `raw_context.json`, which holds real names, titles, paths and commit SHAs. It stays on your machine. `sanitize` writes `deck-stats.json`, the only numbers and words a deck may use, and `redaction_manifest.json`, everything the audit looks for.
+
+### The audit gate
+
+`audit` must pass before a deck is shared, and `video` runs it again before recording. It fails (exit 2) when:
+
+- a number on a slide does not match `deck-stats.json`;
+- the deck has more than one script, an event handler, an external request or a `javascript:` link;
+- an image or clip is not in the media manifest, or is shown crisp without approval;
+- any hidden repository name, code name, redacted term, email, local path, private file path, pull request number or commit SHA appears anywhere: text, attributes, `<meta>`, SVG or the embedded data.
+
+### Videos
+
+`video` records an audited deck in a headless browser and encodes it with ffmpeg. It writes:
+
+| File                     | Size      | For                                    |
+| ------------------------ | --------- | -------------------------------------- |
+| `wrapped-9x16.mp4`       | 1080×1920 | Reels, TikTok, YouTube Shorts, Stories |
+| `wrapped-9x16-short.mp4` | 1080×1920 | a 20-second cut                        |
+| `wrapped-4x5.mp4`        | 1080×1350 | X, LinkedIn and Instagram feed posts   |
+| `cover.png`              | 1080×1920 | the cover or thumbnail                 |
+| `caption.txt`            | text      | the caption, alt text and hashtags     |
+
+The videos carry no metadata, and text stays clear of the bands where social apps draw their own buttons. See [references/video.md](./references/video.md).
+
+## What is in this repository
+
+| Path                          | What                                                      |
+| ----------------------------- | --------------------------------------------------------- |
+| `SKILL.md`                    | the instructions your agent follows                       |
+| `scripts/code_wrapped.mjs`    | the whole CLI: discover, collect, sanitize, render, audit |
+| `scripts/video/`              | the `video` command: recording, encoding, the caption     |
+| `scripts/selftest.mjs`        | the self-test                                             |
+| `assets/template.html`        | the deck template                                         |
+| `references/story-catalog.md` | the 16 slide types and how to write each story            |
+| `references/video.md`         | the video outputs in detail                               |
+
+## Self-test
+
+```bash
+node scripts/selftest.mjs
+```
+
+It needs only Node 24 and git. It builds a deck from made-up data (collect over a scratch git repository, sanitize, render, audit), checks that private names never reach it, and checks that the audit refuses a deck with a hidden name, email, local path, pull request number or commit SHA planted in it. CI runs it on Linux, macOS and Windows.
+
+## License
+
+[MIT](./LICENSE).

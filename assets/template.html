@@ -1,0 +1,1504 @@
+<!doctype html>
+<html lang="en" data-mode="interactive">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>{{TITLE}}</title>
+    <meta name="description" content="{{DESCRIPTION}}" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <style>
+      /* Code Wrapped story engine. One 9:16 phone, full-bleed slides, sized in --u:
+   1% of the phone's width, capped by its height so short wide screens fit. */
+      @property --u {
+        syntax: "<length>";
+        inherits: true;
+        initial-value: 4px;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body {
+        height: 100%;
+        background: #0b0b0c;
+        overflow: hidden;
+      }
+      body {
+        font-family:
+          Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+          "Helvetica Neue", Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        color: #fff;
+      }
+      .stage {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+      }
+      .phone {
+        position: relative;
+        height: min(100%, 880px);
+        aspect-ratio: 9/16;
+        max-width: 100%;
+        border-radius: 22px;
+        overflow: hidden;
+        container-type: size;
+        background: #111;
+        box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55);
+        user-select: none;
+        -webkit-user-select: none;
+        touch-action: manipulation;
+      }
+      @media (max-width: 540px), (pointer: coarse) {
+        .phone {
+          height: 100%;
+          width: 100%;
+          aspect-ratio: auto;
+          border-radius: 0;
+          box-shadow: none;
+        }
+      }
+      html[data-mode^="video"] .phone {
+        height: 100%;
+        width: 100%;
+        aspect-ratio: auto;
+        border-radius: 0;
+        box-shadow: none;
+      }
+      .screen {
+        position: absolute;
+        inset: 0;
+        --u: min(1cqw, 0.5625cqh);
+        --pt: max(calc(var(--u) * 17), 10cqh);
+        --pb: max(calc(var(--u) * 7), 4.5cqh);
+        --px: calc(var(--u) * 7.2);
+      }
+      html[data-mode="video-safe"] .screen {
+        --pt: calc(12cqh + var(--u) * 5);
+        --pb: calc(20cqh + var(--u) * 3);
+      }
+
+      /* progress, pause, tap zones */
+      .bars {
+        position: absolute;
+        z-index: 5;
+        top: calc(var(--u) * 3.4);
+        left: calc(var(--u) * 3.6);
+        right: calc(var(--u) * 3.6);
+        display: flex;
+        gap: calc(var(--u) * 0.9);
+        color: var(--ink, #fff);
+        pointer-events: none;
+      }
+      .bars span {
+        flex: 1;
+        height: max(2px, calc(var(--u) * 0.7));
+        border-radius: 2px;
+        background: color-mix(in srgb, currentColor 26%, transparent);
+        overflow: hidden;
+      }
+      .bars i {
+        display: block;
+        height: 100%;
+        width: 0;
+        background: currentColor;
+      }
+      .pp {
+        position: absolute;
+        z-index: 6;
+        top: calc(var(--u) * 5.6);
+        right: calc(var(--u) * 2.6);
+        width: max(44px, calc(var(--u) * 10));
+        height: max(44px, calc(var(--u) * 10));
+        display: grid;
+        place-items: center;
+        border: 0;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--chrome-bg, #000) 72%, transparent);
+        color: var(--ink, #fff);
+        cursor: pointer;
+      }
+      .pp:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
+      }
+      .pp i {
+        display: flex;
+        gap: calc(var(--u) * 0.9);
+      }
+      .pp i b {
+        display: block;
+        width: calc(var(--u) * 1.1);
+        height: calc(var(--u) * 3.6);
+        background: currentColor;
+        border-radius: 1px;
+      }
+      .pp.paused i {
+        gap: 0;
+      }
+      .pp.paused i b {
+        width: 0;
+        height: 0;
+        background: none;
+        border-style: solid;
+        border-width: calc(var(--u) * 1.9) 0 calc(var(--u) * 1.9)
+          calc(var(--u) * 3.2);
+        border-color: transparent transparent transparent currentColor;
+        border-radius: 0;
+      }
+      .pp.paused i b + b {
+        display: none;
+      }
+      .nav {
+        position: absolute;
+        inset: 0;
+        z-index: 4;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .hint {
+        position: absolute;
+        z-index: 4;
+        top: 50%;
+        transform: translateY(-50%);
+        font:
+          700 28px/1 system-ui,
+          sans-serif;
+        color: var(--ink, #fff);
+        opacity: 0;
+        transition: opacity 0.2s;
+        pointer-events: none;
+      }
+      .hint.l {
+        left: 8px;
+      }
+      .hint.r {
+        right: 8px;
+      }
+      @media (hover: hover) {
+        .phone:hover .hint {
+          opacity: 0.45;
+        }
+      }
+      html[data-mode^="video"] .pp,
+      html[data-mode^="video"] .hint,
+      html[data-mode^="video"] .nav {
+        display: none;
+      }
+
+      /* slides */
+      .slides {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+      }
+      .slide {
+        position: absolute;
+        inset: 0;
+        background: var(--bg);
+        color: var(--ink);
+        visibility: hidden;
+        overflow: hidden;
+        padding: var(--pt) var(--px) var(--pb);
+      }
+      .slide.on {
+        visibility: visible;
+        animation: sfade 0.35s ease both;
+      }
+      .deco {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        overflow: hidden;
+      }
+      .deco .art {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      canvas.scene {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .body {
+        position: relative;
+        z-index: 1;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: calc(var(--u) * 3.2);
+      }
+      .txt {
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        gap: calc(var(--u) * 2.6);
+      }
+      .txt:empty {
+        display: none;
+      }
+      .solo .txt {
+        margin: auto 0;
+      }
+      .eb {
+        font-size: max(13px, calc(var(--u) * 5.5 * var(--ts, 1)));
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+        text-wrap: balance;
+        overflow-wrap: break-word;
+      }
+      .num {
+        font-size: calc(var(--u) * var(--fs, 28) * var(--ns, 1) * var(--vs, 1));
+        font-weight: 900;
+        line-height: 0.92;
+        letter-spacing: -0.035em;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+        padding-bottom: 0.05em;
+        overflow: hidden;
+      }
+      .vis {
+        flex: 1 1 0;
+        min-height: calc(var(--u) * 26);
+        position: relative;
+        container-type: size;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .vis > .art {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .custom {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .custom > svg {
+        width: 100%;
+        height: 100%;
+      }
+
+      /* entrances: every base style is the final state, animations only bring it in */
+      .slide.on .a {
+        animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+        animation-delay: calc(var(--d, 0) * 0.14s);
+      }
+      .slide.on .an {
+        animation-duration: 0.7s;
+        animation-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1);
+        animation-fill-mode: both;
+        animation-delay: calc(0.55s + var(--i, 0) * 0.06s);
+      }
+      .slide.on .rise {
+        animation-name: rise;
+      }
+      .slide.on .drop {
+        animation-name: drop;
+      }
+      .slide.on .pop,
+      .slide.on .tick {
+        animation-name: pop;
+      }
+      .slide.on .grow {
+        animation-name: grow;
+      }
+      .slide.on .draw {
+        animation-name: draw;
+      }
+      .slide.on .swing {
+        animation-name: swing;
+      }
+      .slide.on .lit {
+        animation-name: litup;
+        animation-delay: calc(0.9s + var(--i, 0) * 0.03s);
+      }
+      .slide.on .lamp {
+        animation-name: lamp;
+        animation-delay: calc(1s + var(--i, 0) * 0.07s);
+      }
+      .slide.on .twinkle {
+        animation: twinkle 2.4s ease-in-out infinite alternate;
+        animation-delay: calc(var(--i, 0) * -0.3s);
+      }
+      .slide.on .bob {
+        animation: bob 3s ease-in-out infinite alternate;
+        animation-delay: calc(var(--i, 0) * -0.7s);
+      }
+      .slide.on .flicker {
+        animation: flicker 0.9s ease-in-out infinite alternate;
+      }
+      .slide.on .orbit {
+        animation: orbit 5s linear infinite;
+      }
+      .slide.on .drift {
+        animation: drift 30s linear infinite;
+      }
+      .slide.on .swingin {
+        animation: swingin 1.1s cubic-bezier(0.2, 0.8, 0.25, 1.25) 0.15s both;
+      }
+      .slide.on .print {
+        animation: print 1.5s steps(24) 0.45s both;
+      }
+      .pop,
+      .tick,
+      .grow,
+      .swing {
+        transform-box: fill-box;
+        transform-origin: 50% 50%;
+      }
+      .grow {
+        transform-origin: 50% 100%;
+      }
+      .swing {
+        transform-origin: 50% 0;
+      }
+      @keyframes sfade {
+        from {
+          opacity: 0;
+        }
+      }
+      @keyframes rise {
+        from {
+          opacity: 0;
+          transform: translateY(18px);
+        }
+      }
+      @keyframes drop {
+        from {
+          opacity: 0;
+          transform: translateY(-46px);
+        }
+      }
+      @keyframes pop {
+        from {
+          opacity: 0;
+          transform: scale(0.2);
+        }
+      }
+      @keyframes grow {
+        from {
+          transform: scaleY(0);
+        }
+      }
+      @keyframes draw {
+        from {
+          stroke-dashoffset: 1;
+        }
+      }
+      @keyframes swing {
+        0% {
+          opacity: 0;
+          transform: rotate(-28deg);
+        }
+        60% {
+          opacity: 1;
+          transform: rotate(9deg);
+        }
+      }
+      @keyframes litup {
+        from {
+          opacity: 0.13;
+        }
+      }
+      @keyframes lamp {
+        from {
+          fill: #3a2a48;
+        }
+      }
+      @keyframes twinkle {
+        from {
+          opacity: 0.25;
+        }
+      }
+      @keyframes bob {
+        from {
+          transform: translateY(-3px);
+        }
+        to {
+          transform: translateY(3px);
+        }
+      }
+      @keyframes flicker {
+        from {
+          transform: scale(0.9, 1.06);
+        }
+        to {
+          transform: scale(1.05, 0.95);
+        }
+      }
+      @keyframes orbit {
+        to {
+          stroke-dashoffset: -60;
+        }
+      }
+      @keyframes drift {
+        to {
+          transform: translate(-124px, -118px);
+        }
+      }
+      @keyframes swingin {
+        from {
+          opacity: 0;
+          transform: translateY(-60%) rotate(-24deg);
+        }
+        to {
+          transform: rotate(-4deg);
+        }
+      }
+      @keyframes print {
+        from {
+          clip-path: inset(0 0 100% 0);
+        }
+        to {
+          clip-path: inset(0 0 0 0);
+        }
+      }
+
+      /* opener: gift tag over wrapping paper */
+      .k-opener .body {
+        align-items: center;
+        justify-content: center;
+      }
+      .tagwrap {
+        margin: auto 0;
+        padding-top: 12%;
+      }
+      .gift-tag {
+        position: relative;
+        width: calc(var(--u) * 70);
+        padding: calc(var(--u) * 9) calc(var(--u) * 5) calc(var(--u) * 6.5);
+        background: #fffaf0;
+        color: #141414;
+        border: calc(var(--u) * 0.9) solid #141414;
+        border-radius: calc(var(--u) * 3.2);
+        text-align: center;
+        transform: rotate(-4deg);
+        box-shadow: 0 calc(var(--u) * 2.4) 0 rgba(0, 0, 0, 0.28);
+      }
+      .gift-tag .hole {
+        position: absolute;
+        top: calc(var(--u) * 2.6);
+        left: 50%;
+        width: calc(var(--u) * 4);
+        height: calc(var(--u) * 4);
+        margin-left: calc(var(--u) * -2);
+        border-radius: 50%;
+        background: #1f5130;
+        border: calc(var(--u) * 0.8) solid #141414;
+      }
+      .tg-name {
+        font-size: calc(var(--u) * 6.2);
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        line-height: 1.08;
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+      }
+      .tg-year {
+        font-size: calc(var(--u) * 23);
+        font-weight: 900;
+        letter-spacing: -0.04em;
+        line-height: 1;
+      }
+      .tg-w {
+        font-size: calc(var(--u) * 6);
+        font-weight: 800;
+        letter-spacing: -0.02em;
+      }
+
+      /* frames for screenshots and clips */
+      .frame {
+        position: relative;
+        border: max(2px, calc(var(--u) * 0.6)) solid #0b0b0c;
+        border-radius: calc(var(--u) * 2.6);
+        overflow: hidden;
+        background: #0b0b0c;
+        box-shadow: 0 calc(var(--u) * 3) calc(var(--u) * 8) rgba(0, 0, 0, 0.32);
+      }
+      .browser {
+        width: min(100cqw, calc(100cqh * 1.5));
+        aspect-ratio: 1.5;
+        display: flex;
+        flex-direction: column;
+      }
+      .fbar {
+        flex: none;
+        height: max(10px, calc(var(--u) * 4.6));
+        display: flex;
+        gap: calc(var(--u) * 1.1);
+        align-items: center;
+        padding: 0 calc(var(--u) * 2);
+        background: #1e1e22;
+      }
+      .fbar i {
+        width: max(5px, calc(var(--u) * 1.5));
+        height: max(5px, calc(var(--u) * 1.5));
+        border-radius: 50%;
+        background: #ff5f57;
+      }
+      .fbar i + i {
+        background: #febc2e;
+      }
+      .fbar i + i + i {
+        background: #28c840;
+      }
+      .fview {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+        background: #141414;
+      }
+      .handset {
+        height: min(100cqh, calc(100cqw * 2));
+        aspect-ratio: 0.5;
+        border-width: max(3px, calc(var(--u) * 1.4));
+        border-radius: calc(var(--u) * 6);
+      }
+      .handset .fview {
+        height: 100%;
+      }
+      .shot {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: 50% 0;
+        display: block;
+      }
+      .slide.on .shot.pan {
+        animation: pan 9s ease-in-out 0.9s infinite alternate;
+      }
+      @keyframes pan {
+        0%,
+        12% {
+          object-position: 50% 0;
+        }
+        88%,
+        100% {
+          object-position: 50% 100%;
+        }
+      }
+      .scanline {
+        position: absolute;
+        left: 0;
+        right: 0;
+        height: 22%;
+        top: 100%;
+        background: linear-gradient(
+          rgba(212, 245, 60, 0),
+          rgba(212, 245, 60, 0.5)
+        );
+        border-bottom: 2px solid #d4f53c;
+      }
+      .slide.on .scanline {
+        animation: scan 2.2s cubic-bezier(0.5, 0, 0.5, 1) 0.8s 2 both;
+      }
+      @keyframes scan {
+        from {
+          top: -22%;
+        }
+        to {
+          top: 100%;
+        }
+      }
+      .stamp {
+        position: absolute;
+        right: 6%;
+        bottom: 9%;
+        padding: 0.1em 0.45em;
+        border: 0.12em solid #12804f;
+        border-radius: 0.16em;
+        color: #12804f;
+        background: rgba(255, 253, 247, 0.92);
+        font-weight: 900;
+        font-size: min(calc(var(--u) * 7), 12cqh);
+        letter-spacing: 0.04em;
+        transform: rotate(-10deg);
+      }
+      .slide.on .stamp {
+        animation: stamp 0.45s cubic-bezier(0.2, 0.8, 0.3, 1.4) 5.4s both;
+      }
+      @keyframes stamp {
+        from {
+          opacity: 0;
+          transform: rotate(-10deg) scale(2.4);
+        }
+      }
+
+      /* replays: typed terminal lines or a checklist ticking green */
+      .term {
+        width: min(100cqw, calc(100cqh * 1.35));
+        aspect-ratio: 1.35;
+        display: flex;
+        flex-direction: column;
+        border-color: #e9e5dc;
+        background: #0d0d0f;
+      }
+      .term .ttl,
+      .checks .ttl {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 0.5em;
+        padding: 0.55em 0.9em;
+        background: #1f6b3d;
+        color: #eaffdf;
+        font-weight: 700;
+        font-size: min(calc(var(--u) * 3), 3cqw, 5cqh);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .term .ttl b {
+        flex: none;
+        width: 0.6em;
+        height: 0.6em;
+        border-radius: 50%;
+        background: #d4f53c;
+      }
+      .tbody {
+        flex: 1;
+        min-height: 0;
+        padding: 4% 5%;
+        font-family:
+          ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+          monospace;
+        font-size: min(calc(var(--u) * 3.2), 2.9cqw, 4cqh);
+        line-height: 1.6;
+        color: #e8e8e8;
+        overflow: hidden;
+      }
+      .ln {
+        white-space: nowrap;
+        overflow: hidden;
+        width: calc(var(--n) * 1ch);
+        max-width: 100%;
+      }
+      .slide.on .ln {
+        animation: type calc(var(--n) * 42ms) steps(var(--n)) both;
+        animation-delay: calc(0.8s + var(--i) * 0.95s);
+      }
+      @keyframes type {
+        from {
+          width: 0;
+        }
+      }
+      .caret {
+        width: 0.62em;
+        height: 1.15em;
+        background: #d4f53c;
+      }
+      .slide.on .caret {
+        animation: blink 1s steps(1) infinite;
+        animation-delay: calc(0.8s + var(--i) * 0.95s);
+      }
+      @keyframes blink {
+        50% {
+          opacity: 0;
+        }
+      }
+      .checks {
+        width: min(100cqw, calc(100cqh * 1.3));
+        aspect-ratio: 1.3;
+        display: flex;
+        flex-direction: column;
+        background: #fffaf0;
+        color: #1b1712;
+        border-color: #1b1712;
+      }
+      .checks .ck {
+        display: flex;
+        align-items: center;
+        gap: 0.6em;
+        padding: 0 0.9em;
+        min-height: 0;
+        flex: 1;
+        font-weight: 700;
+        font-size: min(calc(var(--u) * 3.4), 3.3cqw, 4.6cqh);
+      }
+      .ck span {
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ck .dot {
+        flex: none;
+        width: 1.15em;
+        height: 1.15em;
+        border-radius: 50%;
+        background: #1d9a6c;
+        border: 0.14em solid #1d9a6c;
+        box-shadow: inset 0 0 0 0.16em #fffaf0;
+      }
+      .slide.on .ck .dot {
+        animation: tickon 0.3s ease both;
+        animation-delay: calc(1s + var(--i) * 0.9s);
+      }
+      @keyframes tickon {
+        from {
+          background: transparent;
+          border-color: #c9c3b8;
+          box-shadow: none;
+        }
+      }
+
+      /* everything else: a wall of screenshots taking turns, and chips */
+      .wall {
+        position: relative;
+        width: min(100cqw, calc(100cqh * 1.45));
+        aspect-ratio: 1.45;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        grid-template-rows: 1fr 1fr;
+        gap: 6%;
+      }
+      .wall.n1 {
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr;
+        width: min(100cqw, calc(100cqh * 1.45));
+      }
+      .wall.n2 {
+        grid-template-rows: 1fr;
+        aspect-ratio: 2.5;
+        width: min(100cqw, calc(100cqh * 2.5));
+      }
+      .card {
+        position: relative;
+        margin: 0;
+        min-height: 0;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        background: #fffaf0;
+        padding: 3.5% 3.5% 0;
+        border: max(1.5px, calc(var(--u) * 0.4)) solid #1b1712;
+        border-radius: calc(var(--u) * 1.2);
+        transform: rotate(var(--r, 0deg));
+        box-shadow: 0 calc(var(--u) * 1.4) 0 rgba(0, 0, 0, 0.18);
+      }
+      .card:nth-child(1) {
+        --r: -2.5deg;
+      }
+      .card:nth-child(2) {
+        --r: 2deg;
+      }
+      .card:nth-child(3) {
+        --r: 1.5deg;
+      }
+      .card:nth-child(4) {
+        --r: -2deg;
+      }
+      .card .shot {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        height: auto;
+        border-radius: calc(var(--u) * 0.6);
+      }
+      .card figcaption {
+        flex: none;
+        color: #1b1712;
+        font-weight: 700;
+        font-size: min(calc(var(--u) * 2.8), 6cqh);
+        padding: 0.35em 0.1em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .slide.on .card {
+        animation:
+          cardin 0.6s cubic-bezier(0.2, 0.8, 0.3, 1.3) both,
+          wallturn 8s ease-in-out infinite;
+        animation-delay:
+          calc(0.5s + var(--k) * 0.12s), calc(1.5s + var(--k) * 2s);
+      }
+      @keyframes cardin {
+        from {
+          opacity: 0;
+          transform: rotate(var(--r)) scale(0.3);
+        }
+      }
+      @keyframes wallturn {
+        0%,
+        4% {
+          transform: rotate(var(--r)) scale(1);
+          z-index: 1;
+        }
+        9%,
+        21% {
+          transform: rotate(0deg) scale(1.07);
+          z-index: 5;
+        }
+        26%,
+        100% {
+          transform: rotate(var(--r)) scale(1);
+          z-index: 1;
+        }
+      }
+      .chips {
+        flex: none;
+        display: flex;
+        flex-wrap: wrap;
+        gap: calc(var(--u) * 1.6);
+      }
+      .chip {
+        font-weight: 700;
+        font-size: max(11px, calc(var(--u) * 3.1));
+        padding: 0.38em 0.8em;
+        border-radius: 99px;
+        border: max(1.5px, calc(var(--u) * 0.4)) solid currentColor;
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .lock {
+        position: absolute;
+        top: calc(var(--u) * 2.2);
+        right: calc(var(--u) * 2.2);
+        display: inline-flex;
+        align-items: center;
+        gap: calc(var(--u) * 1.1);
+        padding: calc(var(--u) * 1) calc(var(--u) * 2.4);
+        border-radius: 999px;
+        background: rgba(11, 11, 12, 0.78);
+        color: #fffaf0;
+        font-weight: 700;
+        font-size: max(11px, calc(var(--u) * 3.2));
+        line-height: 1;
+        letter-spacing: 0.02em;
+        pointer-events: none;
+      }
+      .lock svg {
+        width: 1em;
+        height: 1em;
+      }
+      .chip[hidden] {
+        display: none;
+      }
+
+      /* before -> after wipe */
+      .after {
+        clip-path: inset(0 0 0 0);
+      }
+      .slide.on .after {
+        animation: wipe 5s ease-in-out 0.9s infinite alternate;
+      }
+      @keyframes wipe {
+        0%,
+        15% {
+          clip-path: inset(0 0 0 100%);
+        }
+        85%,
+        100% {
+          clip-path: inset(0 0 0 0);
+        }
+      }
+      .wipe {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 3px;
+        margin-left: -1px;
+        background: #fff;
+        box-shadow: 0 0 8px rgba(0, 0, 0, 0.4);
+      }
+      .slide.on .wipe {
+        animation: wipeline 5s ease-in-out 0.9s infinite alternate;
+      }
+      @keyframes wipeline {
+        0%,
+        15% {
+          left: 100%;
+        }
+        85%,
+        100% {
+          left: 0;
+        }
+      }
+      .tagl,
+      .tagr {
+        position: absolute;
+        bottom: 6%;
+        padding: 0.2em 0.65em;
+        border-radius: 99px;
+        background: rgba(0, 0, 0, 0.66);
+        color: #fff;
+        font-weight: 700;
+        font-size: min(calc(var(--u) * 2.8), 6cqh);
+      }
+      .tagl {
+        left: 4%;
+      }
+      .tagr {
+        right: 4%;
+      }
+
+      /* weekday bars */
+      .wk {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 2.4%;
+      }
+      .wk-r {
+        flex: 0 1 auto;
+        height: min(11.6%, calc(var(--u) * 8.4));
+        width: var(--w);
+        min-width: 34%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 calc(var(--u) * 3);
+        border-radius: calc(var(--u) * 1.6);
+        background: color-mix(in srgb, var(--ink) 15%, transparent);
+        font-weight: 800;
+        font-size: min(calc(var(--u) * 3.4), 5cqh);
+        white-space: nowrap;
+      }
+      .wk-r.top {
+        background: var(--ink);
+        color: var(--bg);
+      }
+
+      /* receipt */
+      .k-receipt .vis {
+        min-height: 0;
+      }
+      .receipt {
+        width: min(88cqw, calc(100cqh * 0.74));
+        background: #fffdf7;
+        color: #1a1a1a;
+        font-family:
+          ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+          monospace;
+        font-size: min(calc(var(--u) * 3.1), 3.45cqh);
+        line-height: 1.48;
+        padding: 1.2em 1.3em 1.1em;
+        transform: rotate(-1.5deg);
+        box-shadow: 0 calc(var(--u) * 2) calc(var(--u) * 5) rgba(0, 0, 0, 0.25);
+      }
+      .rh {
+        text-align: center;
+        font-weight: 800;
+        font-size: 1.12em;
+        letter-spacing: 0.06em;
+      }
+      .rs {
+        text-align: center;
+        font-size: 0.8em;
+        letter-spacing: 0.04em;
+        opacity: 0.72;
+        line-height: 1.3;
+        text-wrap: balance;
+      }
+      .rule {
+        border-top: 0.14em dashed rgba(26, 26, 26, 0.5);
+        margin: 0.5em 0;
+      }
+      .rr {
+        display: flex;
+        justify-content: space-between;
+        gap: 1em;
+        white-space: nowrap;
+      }
+      .rr span:last-child {
+        font-weight: 800;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .rr.tot {
+        font-weight: 800;
+      }
+      .bar {
+        height: 2.4em;
+        margin-top: 0.6em;
+        background: repeating-linear-gradient(
+          90deg,
+          #1a1a1a 0 2px,
+          transparent 2px 4px,
+          #1a1a1a 4px 5px,
+          transparent 5px 8px,
+          #1a1a1a 8px 11px,
+          transparent 11px 13px
+        );
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        html:not([data-mode^="video"]) .slide,
+        html:not([data-mode^="video"]) .slide * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="phone" id="phone">
+        <div class="screen" id="screen">
+          <div class="bars" id="bars" aria-hidden="true"></div>
+          <div class="slides" id="slides">
+            <!--SLIDES-->
+          </div>
+          <div class="nav" id="nav" aria-hidden="true"></div>
+          <div class="hint l" aria-hidden="true">‹</div>
+          <div class="hint r" aria-hidden="true">›</div>
+          <button class="pp" id="pp" type="button" aria-label="Pause">
+            <i><b></b><b></b></i>
+          </button>
+        </div>
+      </div>
+    </main>
+    <script>
+      "use strict";
+      const S = /*STATS*/ null; /*END*/
+      (() => {
+        const root = document.documentElement;
+        const screenEl = document.getElementById("screen");
+        const slides = [...document.querySelectorAll("#slides > .slide")];
+        const barsEl = document.getElementById("bars");
+        const pp = document.getElementById("pp");
+        const nav = document.getElementById("nav");
+        const MODES = ["interactive", "video", "video-safe"];
+        const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+        const durations = slides.map((s) =>
+          Math.max(1000, Number(s.dataset.dur) || 7000),
+        );
+        barsEl.innerHTML = slides.map(() => "<span><i></i></span>").join("");
+        for (const n of document.querySelectorAll("[data-count]"))
+          n.dataset.final = n.textContent;
+        const fills = [...barsEl.querySelectorAll("i")];
+        const state = {
+          i: -1,
+          t: 0,
+          playing: true,
+          held: false,
+          seeking: false,
+          last: 0,
+        };
+        const motionOff = () =>
+          reduce.matches && !root.dataset.mode.startsWith("video");
+
+        // ---- number formats (kept in step with the CLI's formatStat)
+        const hour = (h) => {
+          h = ((Math.round(h) % 24) + 24) % 24;
+          return h === 0
+            ? "12 am"
+            : h === 12
+              ? "12 pm"
+              : h < 12
+                ? h + " am"
+                : h - 12 + " pm";
+        };
+        const fmt = (v, f) =>
+          f === "pct"
+            ? Math.round(v) + "%"
+            : f === "x"
+              ? Number(v).toFixed(1) + "×"
+              : f === "hour"
+                ? hour(v)
+                : Math.round(v).toLocaleString("en-US");
+        const ease = (p) => 1 - Math.pow(1 - p, 3);
+
+        // ---- canvas scenes: pure functions of time, so any frame can be redrawn exactly
+        const rng = (seed) => {
+          let a = seed >>> 0 || 1;
+          return () => {
+            a = (a + 0x6d2b79f5) >>> 0;
+            let t = a;
+            t = Math.imul(t ^ (t >>> 15), t | 1);
+            t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+          };
+        };
+        const SCENES = {
+          stars(ctx, w, h, t, seed) {
+            const r = rng(seed);
+            ctx.fillStyle = "#ffffff";
+            for (let k = 0; k < 70; k += 1) {
+              const x = r() * w,
+                y = r() * h * 0.62,
+                s = 0.6 + r() * 1.7,
+                ph = r() * 6.283;
+              ctx.globalAlpha =
+                0.18 + 0.55 * (0.5 + 0.5 * Math.sin(t / 650 + ph));
+              ctx.fillRect(x, y, s, s);
+            }
+          },
+          confetti(ctx, w, h, t, seed) {
+            const r = rng(seed);
+            const colors = [
+              "#d4f53c",
+              "#fffaf0",
+              "#7fd0ff",
+              "#ffd24a",
+              "#1a1a1a",
+            ];
+            for (let k = 0; k < 56; k += 1) {
+              const x0 = r() * w,
+                speed = 0.025 + r() * 0.045,
+                size = 4 + r() * 6,
+                spin = r() * 6.283,
+                y0 = r() * (h + 40);
+              const y = ((y0 + t * speed) % (h + 40)) - 20;
+              const x = x0 + Math.sin(t / 900 + spin) * 10;
+              ctx.save();
+              ctx.translate(x, y);
+              ctx.rotate(spin + t / 800);
+              ctx.globalAlpha = 0.9;
+              ctx.fillStyle = colors[k % colors.length];
+              ctx.fillRect(-size / 2, -size / 4, size, size / 2);
+              ctx.restore();
+            }
+          },
+        };
+
+        function paintScenes(el, t) {
+          for (const cv of el.querySelectorAll("canvas[data-scene]")) {
+            const dpr = Math.min(2, window.devicePixelRatio || 1);
+            const w = cv.clientWidth,
+              h = cv.clientHeight;
+            if (!w || !h) continue;
+            if (
+              cv.width !== Math.round(w * dpr) ||
+              cv.height !== Math.round(h * dpr)
+            ) {
+              cv.width = Math.round(w * dpr);
+              cv.height = Math.round(h * dpr);
+            }
+            const ctx = cv.getContext("2d");
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, w, h);
+            const scene = SCENES[cv.dataset.scene];
+            if (scene)
+              scene(
+                ctx,
+                w,
+                h,
+                motionOff() ? 0 : t,
+                Number(cv.dataset.seed) || 1,
+              );
+            ctx.globalAlpha = 1;
+          }
+        }
+
+        // ---- count-up numbers, also a pure function of slide time
+        function counters(el) {
+          if (!el._counters)
+            el._counters = [...el.querySelectorAll("[data-count]")].map(
+              (n) => ({
+                n,
+                to: Number(n.dataset.count),
+                f: n.dataset.format || "int",
+                final: n.dataset.final,
+              }),
+            );
+          return el._counters;
+        }
+        function paintCounters(el, t) {
+          for (const c of counters(el)) {
+            const p = motionOff()
+              ? 1
+              : Math.min(1, Math.max(0, (t - 350) / 1400));
+            c.n.textContent = p >= 1 ? c.final : fmt(c.to * ease(p), c.f);
+          }
+        }
+
+        function paint(t) {
+          const el = slides[state.i];
+          if (!el) return;
+          fills[state.i].style.width =
+            Math.min(100, (t / durations[state.i]) * 100) + "%";
+          paintCounters(el, t);
+          paintScenes(el, t);
+        }
+
+        // ---- fit: shrink a number that would wrap or spill, then the whole slide if it overflows.
+        // Measured with layout boxes, which entrance transforms do not move.
+        function needed(body) {
+          const kids = [...body.children].filter(
+            (c) => getComputedStyle(c).display !== "none",
+          );
+          const gap = parseFloat(getComputedStyle(body).rowGap) || 0;
+          let sum = gap * Math.max(0, kids.length - 1);
+          for (const c of kids) sum += c.offsetHeight;
+          return sum;
+        }
+        function fit(el) {
+          const body = el.querySelector(".body");
+          if (!body) return;
+          el.style.removeProperty("--vs");
+          el.style.removeProperty("--ts");
+          for (const n of el.querySelectorAll(".num")) {
+            n.style.removeProperty("--ns");
+            for (let s = 1; n.scrollWidth > n.clientWidth + 1 && s > 0.45;) {
+              s -= 0.05;
+              n.style.setProperty("--ns", s.toFixed(2));
+            }
+          }
+          // Chips drop from the end only while the slide overflows, keeping one row.
+          const chips = el.querySelector(".chips");
+          if (chips) {
+            const kids = [...chips.children];
+            kids.forEach((c) => {
+              c.hidden = false;
+            });
+            const rows = () =>
+              new Set(kids.filter((c) => !c.hidden).map((c) => c.offsetTop))
+                .size;
+            for (
+              let n = kids.length - 1;
+              n > 0 && rows() > 1 && needed(body) > body.clientHeight + 1;
+              n -= 1
+            )
+              kids[n].hidden = true;
+          }
+          for (
+            let k = 1;
+            needed(body) > body.clientHeight + 1 && k <= 10;
+            k += 1
+          ) {
+            el.style.setProperty("--vs", (1 - k * 0.06).toFixed(2));
+            el.style.setProperty("--ts", (1 - k * 0.045).toFixed(3));
+          }
+        }
+
+        // ---- animations: restart a slide's CSS, then park every animation at time t
+        function restart(el) {
+          for (const a of el.getAnimations({ subtree: true })) a.cancel();
+          el.classList.remove("on");
+          void el.offsetWidth;
+          el.classList.add("on");
+          el._counters = null;
+        }
+        function slideAnimations(el) {
+          return el.getAnimations({ subtree: true });
+        }
+        function setPlayback(el, play) {
+          for (const a of slideAnimations(el)) {
+            if (play) a.play();
+            else a.pause();
+          }
+          for (const v of el.querySelectorAll("video")) {
+            if (play && !motionOff()) v.play().catch(() => {});
+            else v.pause();
+          }
+        }
+
+        function go(i) {
+          i = Math.max(0, Math.min(slides.length - 1, i));
+          const prev = slides[state.i];
+          if (prev && state.i !== i) {
+            prev.classList.remove("on");
+            prev.setAttribute("aria-hidden", "true");
+            for (const v of prev.querySelectorAll("video")) v.pause();
+          }
+          state.i = i;
+          state.t = 0;
+          const el = slides[i];
+          el.removeAttribute("aria-hidden");
+          restart(el);
+          screenEl.style.setProperty(
+            "--ink",
+            el.style.getPropertyValue("--ink") || "#fff",
+          );
+          screenEl.style.setProperty(
+            "--chrome-bg",
+            el.style.getPropertyValue("--bg") || "#000",
+          );
+          fills.forEach((f, k) => {
+            f.style.width = k < i ? "100%" : "0%";
+          });
+          fit(el);
+          for (const v of el.querySelectorAll("video")) {
+            try {
+              v.currentTime = 0;
+            } catch (e) {
+              /* not loaded yet */
+            }
+          }
+          const live = state.playing && !state.held && !state.seeking;
+          setPlayback(el, live);
+          paint(0);
+        }
+
+        function updateButton() {
+          const paused = !state.playing;
+          pp.classList.toggle("paused", paused);
+          pp.setAttribute("aria-label", paused ? "Play" : "Pause");
+        }
+        function setPlaying(on) {
+          state.playing = on;
+          state.seeking = false;
+          updateButton();
+          setPlayback(slides[state.i], on && !state.held);
+        }
+
+        function frame(now) {
+          const dt = state.last ? Math.min(100, now - state.last) : 0;
+          state.last = now;
+          if (state.playing && !state.held && !state.seeking) {
+            state.t += dt;
+            if (state.t >= durations[state.i]) {
+              if (state.i < slides.length - 1) go(state.i + 1);
+              else {
+                state.t = durations[state.i];
+              }
+            }
+            paint(state.t);
+          }
+          requestAnimationFrame(frame);
+        }
+
+        // ---- input: tap left third to go back, the rest to go forward, hold to pause
+        let holdTimer = 0;
+        nav.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0) return;
+          holdTimer = setTimeout(() => {
+            state.held = true;
+            setPlayback(slides[state.i], false);
+          }, 220);
+        });
+        nav.addEventListener("pointerup", (e) => {
+          clearTimeout(holdTimer);
+          if (state.held) {
+            state.held = false;
+            if (state.playing) setPlayback(slides[state.i], true);
+            return;
+          }
+          const box = nav.getBoundingClientRect();
+          if (e.clientX - box.left < box.width / 3) go(state.i - 1);
+          else go(state.i + 1);
+        });
+        nav.addEventListener("pointercancel", () => {
+          clearTimeout(holdTimer);
+          if (state.held) {
+            state.held = false;
+            if (state.playing) setPlayback(slides[state.i], true);
+          }
+        });
+        pp.addEventListener("click", (e) => {
+          e.stopPropagation();
+          setPlaying(!state.playing);
+        });
+        addEventListener("keydown", (e) => {
+          if (e.target === pp && (e.key === " " || e.key === "Enter")) return;
+          if (e.key === "ArrowRight" || e.key === " ") {
+            e.preventDefault();
+            go(state.i + 1);
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            go(state.i - 1);
+          } else if (e.key === "k" || e.key === "p") setPlaying(!state.playing);
+        });
+        addEventListener("resize", () => slides.forEach(fit));
+        reduce.addEventListener?.("change", () => go(state.i));
+
+        // ---- the deterministic hook a video recorder drives
+        function setMode(mode) {
+          if (!MODES.includes(mode))
+            throw new Error("mode must be one of " + MODES.join(", "));
+          root.dataset.mode = mode;
+          slides.forEach(fit);
+        }
+        function seek(i, ms) {
+          state.seeking = true;
+          state.playing = false;
+          updateButton();
+          go(i);
+          const el = slides[state.i];
+          const t = Math.max(0, Number(ms) || 0);
+          state.t = t;
+          for (const a of slideAnimations(el)) {
+            a.pause();
+            a.currentTime = t;
+          }
+          paint(t);
+          const waits = [...el.querySelectorAll("video")].map(
+            (v) =>
+              new Promise((resolve) => {
+                v.pause();
+                const go2 = () => {
+                  const d = v.duration;
+                  const target =
+                    Number.isFinite(d) && d > 0 ? (t / 1000) % d : 0;
+                  if (
+                    Math.abs(v.currentTime - target) < 1e-3 &&
+                    v.readyState >= 2
+                  ) {
+                    resolve();
+                    return;
+                  }
+                  v.addEventListener("seeked", () => resolve(), { once: true });
+                  v.currentTime = target;
+                };
+                if (v.readyState >= 1) go2();
+                else v.addEventListener("loadedmetadata", go2, { once: true });
+              }),
+          );
+          return Promise.all(waits).then(
+            () =>
+              new Promise((r) =>
+                requestAnimationFrame(() => requestAnimationFrame(r)),
+              ),
+          );
+        }
+        window.__wrapped = Object.freeze({
+          slideCount: slides.length,
+          durations: Object.freeze(durations.slice()),
+          get index() {
+            return state.i;
+          },
+          get mode() {
+            return root.dataset.mode;
+          },
+          seek,
+          setMode,
+          play: () => setPlaying(true),
+          pause: () => setPlaying(false),
+          next: () => go(state.i + 1),
+          prev: () => go(state.i - 1),
+        });
+
+        const params = new URLSearchParams(location.search);
+        if (MODES.includes(params.get("mode"))) setMode(params.get("mode"));
+        slides.forEach((s, k) => {
+          if (k) s.setAttribute("aria-hidden", "true");
+        });
+        if (!slides.length) return;
+        if (params.has("slide"))
+          seek(Number(params.get("slide")) || 0, Number(params.get("t")) || 0);
+        else go(0);
+        if (document.fonts && document.fonts.ready)
+          document.fonts.ready.then(() => slides.forEach(fit));
+        requestAnimationFrame(frame);
+      })();
+    </script>
+  </body>
+</html>
