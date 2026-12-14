@@ -166,13 +166,13 @@ node "$W" video --html ./wrapped-dist/index.html \
   --stats ./wrapped-run/editions/all/deck-stats.json --out ./wrapped-social
 ```
 
-It writes `wrapped-9x16.mp4` (Reels, TikTok, Shorts, Stories), `wrapped-9x16-short.mp4` (a 20 s cut), `wrapped-4x5.mp4` (X, LinkedIn and Instagram feed), `cover.png` and `caption.txt`. It audits the deck again first and refuses (exit 2) on any finding, including one only the caption would put together. Without Chrome, Chromium or Edge, or without ffmpeg, it exits 3 and says what to install. Pass `--audio <file>` only with a track the person gave you and has the right to post; otherwise leave it silent and suggest they add music in the app.
+It writes `wrapped-9x16.mp4` (Reels, TikTok, Shorts, Stories), `wrapped-9x16-short.mp4` (a 20 s cut), `wrapped-4x5.mp4` (X, LinkedIn and Instagram feed), `cover.png` and `caption.txt`. It audits the deck again first and refuses (exit 2) on any finding, including one only the caption would put together. Without Chrome, Chromium or Edge, or without ffmpeg, it exits 3 and says what to install. Each cut carries an original score composed for it (no licence to check); `--mood`, `--seed` or `--score` change it, `--no-music` writes silent files, and `--audio <file>` replaces it with a track the person gave you and has the right to post.
 
 Watch the files before handing them over. Never upload or post them unless the person asks.
 
-### Original music (optional)
+### Original music
 
-`node "$W" music --html ./wrapped-dist/index.html --out wrapped-music.wav` composes an original score for the deck's slide timing and writes a WAV (no ffmpeg, no download, no licence to check). Read `references/music.md` to pick a mood and seed or edit the score. It reads only the slide structure, never the deck's words or stats, and you cannot hear it: give the person the file to listen to.
+`video` already carries it. `node "$W" music --html ./wrapped-dist/index.html --out wrapped-music.wav` writes the same score as a WAV to listen to before recording (no ffmpeg, no download). Read `references/music.md` to pick a mood and seed or edit the score. It reads only the slide structure, never the deck's words or stats, and you cannot hear it: give the person the files to listen to.
 
 ## 7. Hand over
 

@@ -8,7 +8,7 @@ node "$W" video --html ./wrapped-dist/index.html \
   --out ./wrapped-social
 ```
 
-Options: `--manifest` and `--media-manifest` (default: the files next to `--stats`), `--cuts full,short,feed` (default: all three), `--audio <file>`, `--chrome <path>`, `--fps 30`.
+Options: `--manifest` and `--media-manifest` (default: the files next to `--stats`), `--cuts full,short,feed` (default: all three), `--chrome <path>`, `--fps 30`, and for the sound `--mood`, `--seed`, `--score <file>`, `--no-music` and `--audio <file>` (see Music).
 
 ## What it writes
 
@@ -38,9 +38,18 @@ The short cut and the cover hide the 16 progress bars, because they show only a 
 
 ## Music
 
-The videos carry a silent track unless the person passes `--audio <file>` (MP3, M4A, WAV or anything ffmpeg reads). The track starts at the beginning, is cut to the video's length with a 1 s fade-out, or padded with silence if it is shorter. A separate `--audio` run is cheap to redo with another song.
+Every cut carries an **original score**, composed for it by the `music` engine (`music.md`): plain arithmetic, nothing downloaded or sampled, no licence to check. The same deck gives the same music.
 
-Use only music the person has the right to post. Most social apps will mute or remove a video with music they cannot match to a licence. Often the better choice is to post the silent file and pick a song in the app's own music library, which the app licenses for that post. Never download music for the person. To give them a track that needs no licence, compose original music with the `music` command (see `music.md`) and pass the WAV as `--audio` (compose with `--cut full` for the full and feed cuts, and with `--cut short` for a separate `--cuts short` run).
+- **One track per composition.** The full 9:16 file and the 4:5 file come from one recording and share one track, so their audio is identical. The short file gets its own score, composed for its six slides.
+- **On the cuts.** Each slide's hold is the number of frames it is shown divided by the frame rate, so every slide change lands on a downbeat, the opener starts with a sting, and the last slide resolves to a settled chord that rings out and ends in silence. The 1 s fade-out at the end stays.
+- **Social loudness.** About -14 LUFS integrated with true peak at most -1 dBTP, measured on the finished MP4s, not on the WAV. Check with `ffmpeg -i wrapped-9x16.mp4 -af ebur128=peak=true -f null -`.
+- **What it reads.** Only the slide kinds and hold times of the HTML `video` already audited, plus whether a slide counts a number up. Never `deck-stats.json`, a manifest, text or media, so changing those changes no sound. A deck rendered before music existed gets music too.
+- **Options.** `--mood bright|warm|night|punchy` and `--seed <n>` choose another take (both apply to every composed cut). `--score <file>` uses an edited score (print one with `music --print-score`); a score fits one cut's slides, so record `--cuts short` and `--cuts full,feed` in two runs when using it, and it must last as long as that cut. `--no-music` writes the silent track. `--audio <file>` (MP3, M4A, WAV or anything ffmpeg reads) uses the person's own track and composes nothing. `--audio` with `--no-music`, and `--mood`, `--seed` or `--score` with either, are errors that write nothing.
+- **Where the WAVs live.** In the run's private temp folder, removed with it on success, failure and Ctrl-C. `--out` never gets a WAV; to keep one, use the `music` command.
+
+You cannot hear the result. Say which mood and seed each cut got (the command prints them), give the person the files to listen to, and offer another `--seed` or `--mood`; a rerun is the only way to change it.
+
+A track the person passes with `--audio` is theirs: it starts at the beginning, is cut to the video's length (or padded with silence) with a 1 s fade-out, and use only music they have the right to post. Most social apps mute or remove a video with music they cannot match to a licence. Often the better choice is to post the silent file (`--no-music`) and pick a song in the app's own music library, which the app licenses for that post. Never download music for the person.
 
 ## Privacy
 

@@ -25,6 +25,8 @@ Music is a pure function of the deck's **slide structure**: for each slide, its 
 
 The same deck, mood and seed always give the same samples.
 
+`video` runs this same engine for you: each cut it records gets its own score, composed from that cut's frame plan (`references/video.md`, Music), and `video --mood`, `--seed` and `--score` mean what they mean here. Use the `music` command to listen to a take, or print and edit a score, before recording. The video's own level is measured on the MP4, not this WAV.
+
 ## How to compose
 
 1. Pick a mood that fits the person's year and how they want to sound: `bright` (major, bouncy), `warm` (relaxed, soft), `night` (minor, slow, spacious), `punchy` (driving, minor). When they have no preference, leave it out.

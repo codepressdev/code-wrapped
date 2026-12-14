@@ -692,6 +692,19 @@ export interface VideoDeps {
   spawnEncoder?: (args: string[]) => FrameEncoder;
   /** Stands in for fs.renameSync when files are put into --out. */
   rename?: (from: string, to: string) => void;
+  /** Stands in for the music engine's `musicForStructure`, to compose each cut's score. */
+  musicForStructure?: typeof import("./music/index.mjs").musicForStructure;
+}
+
+/** The original score of one cut, as composed for its video. */
+export interface VideoMusic {
+  mood: string;
+  key: string;
+  mode: string;
+  seed: number;
+  /** Loudness and peak of the WAV, before the video encode. */
+  lufs: number;
+  peakDb: number;
 }
 export declare function publishOutputs(
   fromDir: string,
@@ -734,6 +747,8 @@ export type VideoResult =
         { seconds: number; slides: number[]; frames: number }
       >;
       caption: Caption;
+      /** The score of each recorded cut ("full" also feeds "feed"); null with --audio or --no-music. */
+      music: Partial<Record<"full" | "short", VideoMusic>> | null;
     }
   | { ok: false; stage: "deck" | "caption"; findings: AuditFinding[] };
 

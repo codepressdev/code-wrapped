@@ -4936,21 +4936,10 @@ export function publishOutputs(
 }
 
 /**
- * Composes original music for a deck's cut and writes it as a 48 kHz stereo
- * WAV, with no ffmpeg. It reads the deck's slide structure only (each slide's
- * kind, hold time and whether it counts a number up), never its words, the
- * stats, a manifest or any media. `--print-score` resolves the score instead
- * (no WAV unless --out is also given) so it can be edited and passed back
- * with --score.
+ * The `--mood`, `--seed` and `--score` options of `music` and `video`, checked:
+ * { mood, seed, score }, each undefined when not given.
  */
-export function music(options = {}) {
-  if (!options.html || (!options.out && !options["print-score"]))
-    throw new WrappedError(
-      "music needs --html <index.html> and --out <file.wav> (or --print-score)",
-    );
-  const cut = String(options.cut ?? "full");
-  if (cut !== "full" && cut !== "short")
-    throw new WrappedError("--cut takes full or short");
+function musicOptions(options) {
   if (options.mood !== undefined && !MOODS.includes(options.mood))
     throw new WrappedError(`--mood takes ${MOODS.join(", ")}`);
   let seed;
@@ -4988,6 +4977,26 @@ export function music(options = {}) {
         `--score ${file} is not a valid score:\n  ${check.errors.slice(0, 8).join("\n  ")}`,
       );
   }
+  return { mood: options.mood, seed, score };
+}
+
+/**
+ * Composes original music for a deck's cut and writes it as a 48 kHz stereo
+ * WAV, with no ffmpeg. It reads the deck's slide structure only (each slide's
+ * kind, hold time and whether it counts a number up), never its words, the
+ * stats, a manifest or any media. `--print-score` resolves the score instead
+ * (no WAV unless --out is also given) so it can be edited and passed back
+ * with --score.
+ */
+export function music(options = {}) {
+  if (!options.html || (!options.out && !options["print-score"]))
+    throw new WrappedError(
+      "music needs --html <index.html> and --out <file.wav> (or --print-score)",
+    );
+  const cut = String(options.cut ?? "full");
+  if (cut !== "full" && cut !== "short")
+    throw new WrappedError("--cut takes full or short");
+  const { mood, seed, score } = musicOptions(options);
   if (!fs.existsSync(String(options.html)))
     throw new WrappedError(`--html ${options.html} does not exist`);
   const slides = readSlides(fs.readFileSync(options.html, "utf8"));
@@ -4996,7 +5005,7 @@ export function music(options = {}) {
   let result;
   try {
     result = musicForStructure(structureFromPlan(plan, slides), {
-      mood: options.mood,
+      mood,
       seed,
       score,
     });
@@ -5040,10 +5049,30 @@ export async function video(options = {}, deps = {}) {
   const fps = Number(options.fps ?? DEFAULT_FPS);
   if (!Number.isInteger(fps) || fps < 24 || fps > 60)
     throw new WrappedError("--fps takes a whole number from 24 to 60");
-  const audio = options.audio ? path.resolve(String(options.audio)) : null;
-  if (audio && !fs.existsSync(audio))
+  // Music: an original score by default, the person's own file with --audio,
+  // or none with --no-music. Every conflict is refused before any work.
+  const ownAudio = options.audio ? path.resolve(String(options.audio)) : null;
+  const noMusic = options["no-music"] === true;
+  if (ownAudio && noMusic)
     throw new WrappedError(
-      `--audio ${options.audio} does not exist. Pass a music file you have the rights to, or leave --audio out for a silent track.`,
+      "--audio and --no-music contradict each other: pass one, or neither for the original score",
+    );
+  const tuned = ["score", "mood", "seed"].filter(
+    (k) => options[k] !== undefined,
+  );
+  if (tuned.length && (ownAudio || noMusic))
+    throw new WrappedError(
+      `--${tuned.join(", --")} shape the original score, which ${ownAudio ? "--audio replaces" : "--no-music leaves out"}; leave ${tuned.length > 1 ? "them" : "it"} out`,
+    );
+  if (ownAudio && !fs.existsSync(ownAudio))
+    throw new WrappedError(
+      `--audio ${options.audio} does not exist. Pass a music file you have the rights to, or leave --audio out for an original score (or pass --no-music for a silent track).`,
+    );
+  const generated = !ownAudio && !noMusic;
+  const tune = generated ? musicOptions(options) : null;
+  if (tune?.score && cuts.includes("short") && cuts.some((c) => c !== "short"))
+    throw new WrappedError(
+      "--score fits one cut's slides: record --cuts short and --cuts full,feed in two runs, each with its own score",
     );
 
   // 1. Audit the exact bytes that will be recorded.
@@ -5101,6 +5130,7 @@ export async function video(options = {}, deps = {}) {
   if (cuts.includes("short")) plans.short = cutPlan(slides, "short", { fps });
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "code-wrapped-video-"));
   const produced = [];
+  const scores = {};
   // Ctrl-C or a kill mid-recording: stop the browser and ffmpeg, drop the
   // temp folder, then let the signal end the process as it would have.
   const live = new Set();
@@ -5157,6 +5187,40 @@ export async function video(options = {}, deps = {}) {
       "index.html",
     );
     fs.writeFileSync(deckFile, htmlBytes);
+    // The original score of each cut, composed from its frame plan alone
+    // (never the stats or a manifest) and written into the temp folder, which
+    // is removed with everything else. The full and 4:5 cuts share one track.
+    const trackFor = (plan, cut) => {
+      if (!generated) return ownAudio;
+      let result;
+      try {
+        result = (deps.musicForStructure ?? musicForStructure)(
+          structureFromPlan(plan, slides),
+          tune,
+        );
+      } catch (error) {
+        throw new WrappedError(`music failed: ${error.message}`);
+      }
+      if (tune.score && Math.abs(result.durationMs - plan.durationMs) > 100)
+        throw new WrappedError(
+          `--score lasts ${(result.durationMs / 1000).toFixed(1)} s but the ${cut} cut lasts ${(plan.durationMs / 1000).toFixed(1)} s; print a fresh score for this deck with the music command and edit that`,
+        );
+      const file = path.join(work, `music-${cut}.wav`);
+      writeWav(file, result.left, result.right, result.sampleRate);
+      scores[cut] = {
+        mood: result.score.mood,
+        key: result.score.key,
+        mode: result.score.mode,
+        seed: result.score.seed,
+        lufs: result.lufs,
+        peakDb: result.peakDb,
+      };
+      return file;
+    };
+    const tracks = {
+      full: plans.full ? trackFor(plans.full, "full") : null,
+      short: plans.short ? trackFor(plans.short, "short") : null,
+    };
     let page;
     try {
       page = await (deps.openDeck ?? openDeck)({
@@ -5181,7 +5245,7 @@ export async function video(options = {}, deps = {}) {
       await page.setMode("video-safe");
       const startEncoder =
         deps.spawnEncoder ?? ((args) => spawnEncoder(ffmpegPath, args));
-      const record = async (plan, outputs, label) => {
+      const record = async (plan, outputs, label, audio) => {
         const args = encodeArgs({
           fps,
           durationMs: plan.durationMs,
@@ -5219,7 +5283,7 @@ export async function video(options = {}, deps = {}) {
           outputs.push({ name: VIDEO_FILES.full, aspect: "9x16" });
         if (cuts.includes("feed"))
           outputs.push({ name: VIDEO_FILES.feed, aspect: "4x5" });
-        await record(plans.full, outputs, "full cut");
+        await record(plans.full, outputs, "full cut", tracks.full);
       }
       // The short cut and the cover skip the 16 progress bars: they show a few slides.
       await page.hideProgress();
@@ -5228,6 +5292,7 @@ export async function video(options = {}, deps = {}) {
           plans.short,
           [{ name: VIDEO_FILES.short, aspect: "9x16" }],
           "short cut",
+          tracks.short,
         );
       const opener = slides.find((s) => s.kind === "opener") ?? slides[0];
       const [tab] = page.tabs;
@@ -5269,6 +5334,7 @@ export async function video(options = {}, deps = {}) {
       ]),
     ),
     caption,
+    music: generated ? scores : null,
   };
 }
 
@@ -5280,6 +5346,7 @@ const BOOLEAN_FLAGS = new Set([
   "split-by-group",
   "help",
   "print-score",
+  "no-music",
 ]);
 const REPEATABLE = new Set(["group"]);
 
@@ -5321,7 +5388,8 @@ export const USAGE = `code_wrapped.mjs <command> [options]
   render    --stats <deck-stats.json> --out <dist> [--stories stories.json] [--name N] [--year YYYY]
   audit     --html <index.html> --stats <deck-stats.json> [--manifest m.json] [--json]
   video     --html <index.html> --stats <deck-stats.json> --out <dir> [--manifest m.json]
-            [--media-manifest m.json] [--cuts full,short,feed] [--audio <file>]
+            [--media-manifest m.json] [--cuts full,short,feed]
+            [--audio <file> | --no-music | --mood m --seed n | --score score.json]
             [--chrome <path>] [--fps 30]
   music     --html <index.html> --out <file.wav> [--cut full|short] [--mood bright|warm|night|punchy]
             [--seed n] [--score score.json] [--print-score]
@@ -5421,8 +5489,12 @@ export async function runCli(argv, io = {}, deps = {}) {
         }
         say(`Wrote to ${options.out}:`);
         for (const f of result.files) say(`  ${path.basename(f)}`);
+        for (const [cut, m] of Object.entries(result.music ?? {}))
+          say(
+            `Music, ${cut} cut: original score, ${m.mood}, ${m.key} ${m.mode}, seed ${m.seed}, ${m.lufs.toFixed(1)} LUFS before encoding. Another take: --seed <n> or --mood; none: --no-music.`,
+          );
         say(
-          "These files stay on this machine. Watch each one before posting it.",
+          "These files stay on this machine. Watch and listen to each one before posting it.",
         );
         return 0;
       }
