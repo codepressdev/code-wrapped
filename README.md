@@ -90,6 +90,14 @@ Private and organization repositories default to `generalized`. With `--split-by
 
 The videos carry no metadata, and text stays clear of the bands where social apps draw their own buttons. See [references/video.md](./references/video.md).
 
+### Original music
+
+```bash
+node scripts/code_wrapped.mjs music --html index.html --out wrapped-music.wav
+```
+
+The `music` command composes an original score for the deck's slide timing and writes a 48 kHz stereo WAV at -14 LUFS. Nothing is downloaded or sampled, and it needs no ffmpeg. It reads only each slide's kind, hold time and whether it counts a number up, never the deck's words or stats. `--mood bright|warm|night|punchy` and `--seed` change the take; `--print-score` writes the score as JSON to edit and pass back with `--score`. See [references/music.md](./references/music.md).
+
 ## What is in this repository
 
 | Path                          | What                                                      |
@@ -97,10 +105,12 @@ The videos carry no metadata, and text stays clear of the bands where social app
 | `SKILL.md`                    | the instructions your agent follows                       |
 | `scripts/code_wrapped.mjs`    | the whole CLI: discover, collect, sanitize, render, audit |
 | `scripts/video/`              | the `video` command: recording, encoding, the caption     |
+| `scripts/music/`              | the `music` command: the score, the synthesizer, the WAV  |
 | `scripts/selftest.mjs`        | the self-test                                             |
 | `assets/template.html`        | the deck template                                         |
 | `references/story-catalog.md` | the 16 slide types and how to write each story            |
 | `references/video.md`         | the video outputs in detail                               |
+| `references/music.md`         | composing the original music                              |
 
 ## Self-test
 
@@ -108,7 +118,7 @@ The videos carry no metadata, and text stays clear of the bands where social app
 node scripts/selftest.mjs
 ```
 
-It needs only Node 24 and git. It builds a deck from made-up data (collect over a scratch git repository, sanitize, render, audit), checks that private names never reach it, and checks that the audit refuses a deck with a hidden name, email, local path, pull request number or commit SHA planted in it. CI runs it on Linux, macOS and Windows.
+It needs only Node 24 and git. It builds a deck from made-up data (collect over a scratch git repository, sanitize, render, audit), checks that private names never reach it, and checks that the audit refuses a deck with a hidden name, email, local path, pull request number or commit SHA planted in it. It also composes the deck's music with `music` and checks the WAV's header, length and level. CI runs it on Linux, macOS and Windows.
 
 ## License
 

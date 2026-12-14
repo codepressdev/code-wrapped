@@ -8,6 +8,9 @@
 // deck's stats or HTML, and a deck with a planted leak (a hidden repo name, a
 // code name, an email, a local path, a pull request number) fails the audit.
 //
+// It also composes the deck's original music (the `music` command, which needs
+// no ffmpeg) and checks the WAV it writes: header, length and peak.
+//
 //   node scripts/selftest.mjs               run the checks; exit 0 when all pass
 //   node scripts/selftest.mjs --keep <dir>  also leave the run and deck in <dir>
 //
@@ -367,6 +370,67 @@ for (const [what, plant] of Object.entries(PLANTED))
       `the audit names ${rule}`,
     );
   });
+
+check("music writes a valid 48 kHz stereo 16-bit WAV, with no ffmpeg", () => {
+  const wav = path.join(scratch, "wrapped-music.wav");
+  const result = cli(["music", "--html", deck.html, "--out", wav]);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const bytes = readFileSync(wav);
+  assert.equal(bytes.toString("ascii", 0, 4), "RIFF");
+  assert.equal(bytes.toString("ascii", 8, 12), "WAVE");
+  assert.equal(bytes.readUInt16LE(20), 1, "PCM");
+  assert.equal(bytes.readUInt16LE(22), 2, "stereo");
+  assert.equal(bytes.readUInt32LE(24), 48000, "48 kHz");
+  assert.equal(bytes.readUInt16LE(34), 16, "16-bit");
+  const data = bytes.readUInt32LE(40);
+  assert.equal(bytes.length, 44 + data);
+  // The music lasts as long as the deck's slides, one beat-aligned section each.
+  const html = readFileSync(deck.html, "utf8");
+  const holds = [...html.matchAll(/<section\b[^>]*\bdata-dur="(\d+)"/g)].map(
+    (m) => Number(m[1]),
+  );
+  const seconds = data / 4 / 48000;
+  const expected = Math.min(90, holds.reduce((a, b) => a + b, 0) / 1000);
+  assert.ok(
+    Math.abs(seconds - expected) < 0.5,
+    `${seconds} s of music for ${expected} s of slides`,
+  );
+  let peak = 0;
+  for (let i = 44; i + 1 < bytes.length; i += 2)
+    peak = Math.max(peak, Math.abs(bytes.readInt16LE(i)));
+  assert.ok(peak > 1000, "the music is not silent");
+  assert.ok(peak / 32768 <= 0.8, "the peak stays at -2 dBFS or lower");
+});
+
+check("music reads only the deck's slide structure", () => {
+  const first = path.join(scratch, "first.wav");
+  const again = path.join(scratch, "again.wav");
+  const make = (html, file) =>
+    ok([
+      "music",
+      "--html",
+      html,
+      "--mood",
+      "warm",
+      "--seed",
+      "7",
+      "--out",
+      file,
+    ]);
+  make(deck.html, first);
+  // The same slides with other words and other files beside them sound the same.
+  const other = path.join(scratch, "music-other");
+  mkdirSync(other, { recursive: true });
+  writeFileSync(path.join(other, "deck-stats.json"), '{"planted":"northwind"}');
+  writeFileSync(path.join(other, "redaction_manifest.json"), "{}");
+  const text = readFileSync(deck.html, "utf8");
+  writeFileSync(
+    path.join(other, "index.html"),
+    text.replace(/<p>/g, "<p>planted "),
+  );
+  make(path.join(other, "index.html"), again);
+  assert.ok(readFileSync(first).equals(readFileSync(again)));
+});
 
 function main(argv) {
   const keepAt = argv.indexOf("--keep");

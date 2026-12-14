@@ -40,7 +40,7 @@ The short cut and the cover hide the 16 progress bars, because they show only a 
 
 The videos carry a silent track unless the person passes `--audio <file>` (MP3, M4A, WAV or anything ffmpeg reads). The track starts at the beginning, is cut to the video's length with a 1 s fade-out, or padded with silence if it is shorter. A separate `--audio` run is cheap to redo with another song.
 
-Use only music the person has the right to post. Most social apps will mute or remove a video with music they cannot match to a licence. Often the better choice is to post the silent file and pick a song in the app's own music library, which the app licenses for that post. Never download music for the person.
+Use only music the person has the right to post. Most social apps will mute or remove a video with music they cannot match to a licence. Often the better choice is to post the silent file and pick a song in the app's own music library, which the app licenses for that post. Never download music for the person. To give them a track that needs no licence, compose original music with the `music` command (see `music.md`) and pass the WAV as `--audio` (compose with `--cut full` for the full and feed cuts, and with `--cut short` for a separate `--cuts short` run).
 
 ## Privacy
 

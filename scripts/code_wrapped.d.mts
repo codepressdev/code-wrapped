@@ -742,6 +742,23 @@ export declare function video(
   deps?: VideoDeps,
 ): Promise<VideoResult>;
 export declare function readSlides(html: string): DeckSlide[];
+
+// --------------------------------------------------------------------- music
+
+/** What `music` returns: the leveled score and its samples; `file` when it wrote a WAV. */
+export interface MusicCommandResult {
+  score: import("./music/engine.mjs").Score;
+  left: Float32Array;
+  right: Float32Array;
+  sampleRate: number;
+  lufs: number;
+  peakDb: number;
+  durationMs: number;
+  file?: string;
+  warning?: string;
+}
+/** Composes original music from the deck's slide structure only and writes a WAV. */
+export declare function music(options: CliOptions): MusicCommandResult;
 export declare function scaleDurations(
   durations: number[],
   options?: { capMs?: number; floorMs?: number },

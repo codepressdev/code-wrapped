@@ -30,6 +30,15 @@ import { fileURLToPath } from "node:url";
 import { buildCaption } from "./video/caption.mjs";
 import { findChrome, openDeck, toolGuidance } from "./video/chrome.mjs";
 import { encodeArgs, SIZES as VIDEO_SIZES } from "./video/ffmpeg.mjs";
+import {
+  formatScore,
+  MAX_SCORE_BYTES,
+  MOODS,
+  musicForStructure,
+  structureFromPlan,
+  validateScore,
+  writeWav,
+} from "./music/index.mjs";
 import { recordCut, spawnEncoder, stripPngMetadata } from "./video/record.mjs";
 import {
   COVER_AT_MS,
@@ -4927,6 +4936,87 @@ export function publishOutputs(
 }
 
 /**
+ * Composes original music for a deck's cut and writes it as a 48 kHz stereo
+ * WAV, with no ffmpeg. It reads the deck's slide structure only (each slide's
+ * kind, hold time and whether it counts a number up), never its words, the
+ * stats, a manifest or any media. `--print-score` resolves the score instead
+ * (no WAV unless --out is also given) so it can be edited and passed back
+ * with --score.
+ */
+export function music(options = {}) {
+  if (!options.html || (!options.out && !options["print-score"]))
+    throw new WrappedError(
+      "music needs --html <index.html> and --out <file.wav> (or --print-score)",
+    );
+  const cut = String(options.cut ?? "full");
+  if (cut !== "full" && cut !== "short")
+    throw new WrappedError("--cut takes full or short");
+  if (options.mood !== undefined && !MOODS.includes(options.mood))
+    throw new WrappedError(`--mood takes ${MOODS.join(", ")}`);
+  let seed;
+  if (options.seed !== undefined) {
+    if (
+      !/^\d{1,10}$/.test(String(options.seed)) ||
+      Number(options.seed) > 4294967295
+    )
+      throw new WrappedError(
+        "--seed takes a whole number from 0 to 4294967295",
+      );
+    seed = Number(options.seed);
+  }
+  let score;
+  if (options.score !== undefined) {
+    if (options.mood !== undefined || options.seed !== undefined)
+      throw new WrappedError(
+        "--score already holds the mood and seed; leave --mood and --seed out",
+      );
+    const file = String(options.score);
+    if (!fs.existsSync(file))
+      throw new WrappedError(`--score ${file} does not exist`);
+    if (fs.statSync(file).size > MAX_SCORE_BYTES)
+      throw new WrappedError(
+        `--score ${file} is larger than 64 KB; a score holds numbers and short names only`,
+      );
+    try {
+      score = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      throw new WrappedError(`--score ${file} is not valid JSON`);
+    }
+    const check = validateScore(score);
+    if (!check.ok)
+      throw new WrappedError(
+        `--score ${file} is not a valid score:\n  ${check.errors.slice(0, 8).join("\n  ")}`,
+      );
+  }
+  if (!fs.existsSync(String(options.html)))
+    throw new WrappedError(`--html ${options.html} does not exist`);
+  const slides = readSlides(fs.readFileSync(options.html, "utf8"));
+  if (!slides.length) throw new WrappedError("The deck has no slides");
+  const plan = cutPlan(slides, cut);
+  let result;
+  try {
+    result = musicForStructure(structureFromPlan(plan, slides), {
+      mood: options.mood,
+      seed,
+      score,
+    });
+  } catch (error) {
+    throw new WrappedError(`music failed: ${error.message}`);
+  }
+  if (score && Math.abs(result.durationMs - plan.durationMs) > 100)
+    result.warning = `the score lasts ${(result.durationMs / 1000).toFixed(1)} s but the ${cut} cut lasts ${(plan.durationMs / 1000).toFixed(1)} s`;
+  if (options.out) {
+    let file = path.resolve(String(options.out));
+    if (fs.existsSync(file) && fs.statSync(file).isDirectory())
+      file = path.join(file, "wrapped-music.wav");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    writeWav(file, result.left, result.right, result.sampleRate);
+    result.file = file;
+  }
+  return result;
+}
+
+/**
  * Turns an audited deck into files to post: a 9:16 MP4 of the whole deck,
  * a short 9:16 cut, a 4:5 feed MP4, a cover PNG and a caption.
  *
@@ -5184,7 +5274,13 @@ export async function video(options = {}, deps = {}) {
 
 // ----------------------------------------------------------------------- CLI
 
-const BOOLEAN_FLAGS = new Set(["gh", "json", "split-by-group", "help"]);
+const BOOLEAN_FLAGS = new Set([
+  "gh",
+  "json",
+  "split-by-group",
+  "help",
+  "print-score",
+]);
 const REPEATABLE = new Set(["group"]);
 
 export function parseArgs(argv) {
@@ -5227,6 +5323,8 @@ export const USAGE = `code_wrapped.mjs <command> [options]
   video     --html <index.html> --stats <deck-stats.json> --out <dir> [--manifest m.json]
             [--media-manifest m.json] [--cuts full,short,feed] [--audio <file>]
             [--chrome <path>] [--fps 30]
+  music     --html <index.html> --out <file.wav> [--cut full|short] [--mood bright|warm|night|punchy]
+            [--seed n] [--score score.json] [--print-score]
 `;
 
 /** Runs one command. Resolves to the exit code: 0 ok, 1 error, 2 audit failure, 3 a tool is missing. */
@@ -5326,6 +5424,18 @@ export async function runCli(argv, io = {}, deps = {}) {
         say(
           "These files stay on this machine. Watch each one before posting it.",
         );
+        return 0;
+      }
+      case "music": {
+        const result = music(options);
+        if (result.warning) stderr.write(`warning: ${result.warning}\n`);
+        if (options["print-score"]) say(formatScore(result.score));
+        if (result.file)
+          (options["print-score"]
+            ? stderr.write.bind(stderr)
+            : (l) => say(l.trimEnd()))(
+            `Wrote ${result.file}: ${(result.durationMs / 1000).toFixed(1)} s, ${result.sampleRate / 1000} kHz stereo, ${result.lufs.toFixed(1)} LUFS, peak ${result.peakDb.toFixed(1)} dBFS (mood ${result.score.mood}, ${result.score.key} ${result.score.mode}, seed ${result.score.seed}).\n`,
+          );
         return 0;
       }
       case undefined:

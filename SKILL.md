@@ -170,6 +170,10 @@ It writes `wrapped-9x16.mp4` (Reels, TikTok, Shorts, Stories), `wrapped-9x16-sho
 
 Watch the files before handing them over. Never upload or post them unless the person asks.
 
+### Original music (optional)
+
+`node "$W" music --html ./wrapped-dist/index.html --out wrapped-music.wav` composes an original score for the deck's slide timing and writes a WAV (no ffmpeg, no download, no licence to check). Read `references/music.md` to pick a mood and seed or edit the score. It reads only the slide structure, never the deck's words or stats, and you cannot hear it: give the person the file to listen to.
+
 ## 7. Hand over
 
 Give the person the path to `index.html`, say which edition it is and what privacy each group had, and tell them:
