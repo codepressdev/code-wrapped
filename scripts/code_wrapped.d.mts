@@ -83,6 +83,17 @@ export interface GhSource {
     range: { since: string; until: string; authors: string[] },
   ): GhPull[];
   releases(slug: string): Array<Record<string, unknown>>;
+  /**
+   * Batched forms collect uses when a source offers them (the gh source):
+   * keyed by lower-case slug. reposMany gives null for a repo that cannot
+   * be read.
+   */
+  reposMany?(slugs: string[]): Map<string, Record<string, unknown> | null>;
+  pullsMany?(
+    slugs: string[],
+    range: { since: string; until: string; authors: string[] },
+  ): Map<string, GhPull[]>;
+  releasesMany?(slugs: string[]): Map<string, Array<Record<string, unknown>>>;
   pullHtml(slug: string, number: number): { body_html?: string } | null;
   releaseHtml(slug: string, tag: string): { body_html?: string } | null;
   download(url: string): Promise<Buffer>;
@@ -621,11 +632,18 @@ export type GhFailure =
 export declare function classifyGhFailure(error: unknown): GhFailure | null;
 export declare const GH_LIMIT_WAIT_CAP_MS: number;
 export declare const GH_CACHE_DIR: string;
+/** Repos (or release pages) asked for in one aliased GraphQL request. */
+export declare const GH_REPO_BATCH: number;
+/** GitHub's longest search query, in characters. */
+export declare const GH_SEARCH_QUERY_MAX: number;
 /** Saved answers older than this (by file mtime) are fetched again. */
 export declare const GH_CACHE_MAX_AGE_MS: number;
 export interface GhCall {
   (args: string[], options?: { parse?: false; before?: () => void }): string;
-  (args: string[], options: { parse: true; before?: () => void }): unknown;
+  (
+    args: string[],
+    options: { parse: true; before?: () => void; partial?: boolean },
+  ): unknown;
 }
 /**
  * Wraps a gh runner so blips, cut-off answers and rate limits are retried:

@@ -641,6 +641,25 @@ const PR_SEARCH_QUERY = `query($q:String!,$after:String,$first:Int!){search(type
 // its message.
 const PR_DETAIL_QUERY = `query($q:String!,$after:String){search(type:ISSUE,query:$q,first:25,after:$after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title body mergedAt headRefName author{login} mergedBy{login} labels(first:10){nodes{name}} milestone{title} files(first:40){nodes{path additions deletions}} commits(first:20){nodes{commit{oid messageHeadline messageBody authoredDate author{email name user{login}}}}}}}}}`;
 
+// The detail query with each PR's repository, for searches across repos.
+const PR_DETAIL_MANY_QUERY = PR_DETAIL_QUERY.replace(
+  "... on PullRequest{",
+  "... on PullRequest{repository{nameWithOwner} ",
+);
+/** Repos (or release pages) asked for in one aliased GraphQL request. */
+export const GH_REPO_BATCH = 50;
+const REPO_BATCH = GH_REPO_BATCH;
+/** Aliased searches in one request; GitHub paces search per request. */
+const SEARCH_BATCH = 30;
+/** GitHub's longest search query. */
+export const GH_SEARCH_QUERY_MAX = 256;
+const SEARCH_QUERY_MAX = GH_SEARCH_QUERY_MAX;
+/** Newest releases read per repo, as `gh release list --limit 200`. */
+const RELEASE_LIMIT = 200;
+/** GraphQL error types that mean a repo cannot be read: asking again will not help. */
+const UNREADABLE_GH = new Set(["NOT_FOUND", "FORBIDDEN"]);
+const SLUG_RE = /^[\w.-]+\/[\w.-]+$/;
+
 /** A GitHub noreply address names its login: 12345+login@users.noreply.github.com. */
 const noreplyLogin = (email) =>
   /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i.exec(email ?? "")?.[1] ??
@@ -756,6 +775,27 @@ function limitResetMs(runGh) {
 }
 
 /**
+ * The answer `gh api graphql` printed before exiting non-zero because it
+ * holds errors: an aliased batch where one repo is gone still carries the
+ * other repos' data. null when there is no data, or when an error is a rate
+ * limit (retried like any limit).
+ */
+function partialAnswer(error) {
+  const out = error?.stdout;
+  if (typeof out !== "string" || !out.trim()) return null;
+  try {
+    const value = JSON.parse(out);
+    if (!value?.data || !Array.isArray(value.errors) || !value.errors.length)
+      return null;
+    if (value.errors.some((e) => /^RATE_LIMIT(?:ED)?$/.test(e?.type)))
+      return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * gh with retries. GitHub answers heavy queries (a year of contributions on
  * a busy account) with 502/504 now and then, cuts answers off, and limits
  * how fast and how much one login may ask:
@@ -765,7 +805,9 @@ function limitResetMs(runGh) {
  *   minute, and fails at once when that is more than 65 minutes away.
  * Anything else fails at once. With `parse`, the answer is parsed inside
  * the retried unit, so a cut-off answer is retried like any blip.
- * `before` runs ahead of every request (pacing).
+ * `before` runs ahead of every request (pacing). With `partial`, a GraphQL
+ * answer that holds data for some fields and errors for others is returned
+ * as it is (gh exits non-zero on it), for the caller to sort.
  */
 export function retryingGh(
   runGh,
@@ -800,7 +842,7 @@ export function retryingGh(
         );
     }
   };
-  return (args, { parse = false, before } = {}) => {
+  return (args, { parse = false, before, partial = false } = {}) => {
     const what = args.slice(0, 2).join(" ");
     for (let attempt = 1; ; attempt += 1) {
       try {
@@ -818,6 +860,8 @@ export function retryingGh(
         return value;
       } catch (error) {
         if (error instanceof WrappedError) throw error;
+        const answer = parse && partial ? partialAnswer(error) : null;
+        if (answer) return answer;
         const failure = classifyGhFailure(error);
         if (!failure) throw error;
         if (attempt >= attempts)
@@ -911,7 +955,10 @@ export function createGhCliSource(
   let reused = false;
   // Answers are read from the cache before any request and saved after,
   // unless `fresh` (signed media links in HTML bodies expire within minutes).
-  const json = (args, { search = false, fresh = false } = {}) => {
+  const json = (
+    args,
+    { search = false, fresh = false, partial = false, complete } = {},
+  ) => {
     const keep = cache && !fresh;
     const hit = keep ? cache.get(args) : null;
     if (hit) {
@@ -922,8 +969,14 @@ export function createGhCliSource(
       reused = true;
       return hit.value;
     }
-    const value = gh(args, { parse: true, before: search ? pace : undefined });
-    if (keep && value !== null && !value?.errors) cache.set(args, value);
+    const value = gh(args, {
+      parse: true,
+      before: search ? pace : undefined,
+      partial,
+    });
+    // Only complete answers: a batch with a failed alias is asked again.
+    if (keep && value !== null && !value?.errors && (complete?.(value) ?? true))
+      cache.set(args, value);
     return value;
   };
   const searchPage = (q, after, first = 100) =>
@@ -1014,12 +1067,379 @@ export function createGhCliSource(
       ],
       { search: true },
     )?.data?.search ?? { issueCount: 0, nodes: [], pageInfo: {} };
-  const mergedCount = (login, slug, year) =>
-    searchPage(
-      `author:${login} is:pr is:merged merged:${year}-01-01..${year}-12-31 repo:${slug}`,
-      null,
-      1,
-    ).issueCount ?? 0;
+  // ---- Batched requests: many repos or searches in one GraphQL request.
+  //
+  // One request holds up to REPO_BATCH aliased repository fields
+  // (`a0: repository(…)`, `a1: …`) or SEARCH_BATCH aliased search fields.
+  // GitHub limits search per request, not per alias:
+  // 300 aliased searches in 6 requests within 22 s met no secondary limit
+  // and left the REST search budget untouched, so an aliased request is
+  // paced as one search.
+  const aliased = (fields, { search = false } = {}) => {
+    const query = `query{${fields.map(([alias, sel]) => `${alias}:${sel}`).join(" ")}}`;
+    const value = json(["api", "graphql", "-f", `query=${query}`], {
+      search,
+      partial: true,
+      // An alias left null without an error is not an answer either.
+      complete: (v) =>
+        fields.every(
+          ([a]) => v?.data?.[a] !== null && v?.data?.[a] !== undefined,
+        ),
+    });
+    const data = value?.data ?? {};
+    const failed = new Map();
+    for (const e of value?.errors ?? []) {
+      const alias = e?.path?.[0];
+      if (typeof alias === "string" && !failed.has(alias)) failed.set(alias, e);
+    }
+    for (const [alias] of fields)
+      if (
+        !failed.has(alias) &&
+        (data[alias] === null || data[alias] === undefined)
+      )
+        failed.set(alias, { message: "no answer" });
+    return { data, failed };
+  };
+  // Runs `items` through aliased requests of `size`, calling
+  // `answer(item, value)` for each alias GitHub answered. An alias GitHub
+  // says cannot be read (NOT_FOUND, FORBIDDEN: deleted, renamed away, no
+  // access) goes to `missing(item, error)` at once. Any other failed alias
+  // (GitHub timed out on that one field) is asked again in a request of the
+  // failed ones alone, backing off like retryingGh (2 to 30 s, doubling), up
+  // to `attempts` tries in all; then the run stops, as a per-repo request
+  // would, rather than drop the repo. One bad alias never sends the rest of
+  // its batch again.
+  const attempts = retry.attempts ?? 6;
+  const pause = retry.sleep ?? sleepSync;
+  const jitter = retry.random ?? Math.random;
+  const batched = (
+    items,
+    select,
+    { size, search = false, answer, missing },
+  ) => {
+    let todo = items;
+    let lastError = null;
+    for (let round = 0; todo.length; round += 1) {
+      if (round >= attempts)
+        throw new WrappedError(
+          `GitHub did not answer ${todo.length} part(s) of a batched request after ${attempts} tries (${lastError?.message ?? "no answer"}). Try again in a minute: with the same --out it reuses what was already fetched. Or narrow the run with --repos.`,
+        );
+      if (round > 0) {
+        const step = Math.min(30000, 2000 * 2 ** (round - 1));
+        pause(Math.max(2000, Math.round(step * (0.75 + jitter() * 0.25))));
+      }
+      const again = [];
+      for (let i = 0; i < todo.length; i += size) {
+        const chunk = todo.slice(i, i + size);
+        const { data, failed } = aliased(
+          chunk.map((item, j) => [`a${j}`, select(item)]),
+          { search },
+        );
+        chunk.forEach((item, j) => {
+          const error = failed.get(`a${j}`);
+          if (!error) answer(item, data[`a${j}`]);
+          else if (UNREADABLE_GH.has(error.type)) missing(item, error);
+          else {
+            again.push(item);
+            lastError = error;
+          }
+        });
+      }
+      todo = again;
+    }
+  };
+  const gqlString = (text) => JSON.stringify(String(text));
+  const repoRef = (slug) => {
+    const [owner, name] = slug.split("/");
+    return `repository(owner:${gqlString(owner)},name:${gqlString(name)})`;
+  };
+  const releasePage = (after) =>
+    `releases(first:100,orderBy:{field:CREATED_AT,direction:DESC}${after ? `,after:${gqlString(after)}` : ""}){pageInfo{hasNextPage endCursor} nodes{tagName publishedAt name}}`;
+  const cannotRead = (slug, error) =>
+    log(
+      `${slug}: GitHub cannot show this repo to this login (${error?.type ?? error?.message ?? "no answer"}: renamed, deleted or no access); skipped.`,
+    );
+
+  // Repo metadata and releases, REPO_BATCH repos a request, remembered for
+  // the run: lower-case slug (as asked and as GitHub names it now) to
+  // { repo, releases }, or null for a repo that cannot be read.
+  const facts = new Map();
+  const loadFacts = (slugs) => {
+    const todo = [];
+    for (const slug of slugs) {
+      const key = String(slug).toLowerCase();
+      if (facts.has(key) || todo.some((s) => s.toLowerCase() === key)) continue;
+      if (!SLUG_RE.test(slug)) {
+        facts.set(key, null);
+        cannotRead(slug, { message: "not an owner/name" });
+      } else todo.push(slug);
+    }
+    const more = [];
+    batched(
+      todo,
+      (slug) =>
+        `${repoRef(slug)}{nameWithOwner isPrivate owner{login} primaryLanguage{name} ${releasePage(null)}}`,
+      {
+        size: REPO_BATCH,
+        answer: (slug, r) => {
+          const entry = {
+            repo: {
+              nameWithOwner: r.nameWithOwner,
+              isPrivate: Boolean(r.isPrivate),
+              owner: { login: r.owner?.login },
+              primaryLanguage: r.primaryLanguage ?? null,
+            },
+            releases: [...(r.releases?.nodes ?? [])],
+          };
+          facts.set(slug.toLowerCase(), entry);
+          facts.set(String(r.nameWithOwner).toLowerCase(), entry);
+          if (r.releases?.pageInfo?.hasNextPage)
+            more.push({ slug, entry, after: r.releases.pageInfo.endCursor });
+        },
+        missing: (slug, error) => {
+          facts.set(slug.toLowerCase(), null);
+          cannotRead(slug, error);
+        },
+      },
+    );
+    // Only repos with more than 100 releases page on, up to the
+    // RELEASE_LIMIT newest that `gh release list --limit 200` reads.
+    for (let pages = more; pages.length;) {
+      const next = [];
+      batched(pages, (p) => `${repoRef(p.slug)}{${releasePage(p.after)}}`, {
+        size: REPO_BATCH,
+        answer: (p, r) => {
+          p.entry.releases.push(...(r.releases?.nodes ?? []));
+          const info = r.releases?.pageInfo;
+          if (info?.hasNextPage && p.entry.releases.length < RELEASE_LIMIT)
+            next.push({ ...p, after: info.endCursor });
+        },
+        missing: (p, error) =>
+          log(
+            `${p.slug}: could not read its releases past the newest ${p.entry.releases.length} (${error?.type ?? error?.message}).`,
+          ),
+      });
+      pages = next;
+    }
+    for (const entry of facts.values())
+      if (entry && entry.releases.length > RELEASE_LIMIT)
+        entry.releases.length = RELEASE_LIMIT;
+  };
+
+  // Merged pull requests per repo in a year, for the repos contribution
+  // counts hide: aliased issueCount searches, SEARCH_BATCH a request. A
+  // repo whose count fails stays null (counted as unknown, as discover shows).
+  const mergedCounts = (login, slugs, year) => {
+    const counts = new Map();
+    batched(
+      slugs,
+      (slug) =>
+        `search(type:ISSUE,first:0,query:${gqlString(`author:${login} is:pr is:merged merged:${year}-01-01..${year}-12-31 repo:${slug}`)}){issueCount}`,
+      {
+        size: SEARCH_BATCH,
+        search: true,
+        answer: (slug, s) => counts.set(slug, s.issueCount ?? 0),
+        missing: (slug) => counts.set(slug, null),
+      },
+    );
+    return counts;
+  };
+
+  const prManyPage = (q, after) =>
+    json(
+      [
+        "api",
+        "graphql",
+        "-f",
+        `query=${PR_DETAIL_MANY_QUERY}`,
+        "-f",
+        `q=${q}`,
+        "-F",
+        `after=${after ?? "null"}`,
+      ],
+      { search: true },
+    )?.data?.search ?? { issueCount: 0, nodes: [], pageInfo: {} };
+
+  /**
+   * Every merged pull request by `authors` (default @me) in `slugs` merged
+   * from `since` to `until`, as a Map of lower-case slug to pulls in the
+   * shape pulls() gives. The whole window is one search range, split only
+   * where it holds more than 1,000 results.
+   *
+   * How it searches, per handle:
+   * 1. One aliased count request (paced as one search) asks how many PRs
+   *    the handle merged anywhere in the window ("author-wide") and how many
+   *    in each chunk of the chosen repos. A chunk is as many `repo:`
+   *    qualifiers (ORed by search) as keep the query under GitHub's 256
+   *    characters.
+   * 2. It reads author-wide, keeping only the chosen repos' PRs, when that
+   *    takes no more pages (25 PRs each) than reading the chunks that hold
+   *    any PR: that is when the chosen repos hold most of the handle's PRs.
+   *    Otherwise it reads those chunks. A handle with no PR costs only the
+   *    count request.
+   * 3. A range over 1,000 results is halved by date until it fits; a single
+   *    day still over 1,000 cuts out its busiest repo and reads it alone (as
+   *    searchRepos does), so no window is undercounted.
+   */
+  const pullsMany = (slugs, { since, until, authors }) => {
+    const handles = authors.length ? authors : ["@me"];
+    const chosen = new Map(slugs.map((s) => [s.toLowerCase(), s]));
+    const out = new Map([...chosen.keys()].map((k) => [k, new Map()]));
+    const scopeQuery = (handle, scope, from, to) => {
+      const base = `author:${handle} is:pr is:merged merged:${from}..${to} sort:created-asc`;
+      return scope.repos
+        ? `${scope.repos.map((r) => `repo:${r}`).join(" ")} ${base}`
+        : `${base}${scope.excluded.map((r) => ` -repo:${r}`).join("")}`;
+    };
+    // Chunks of repo: qualifiers. Every window's dates are the same length,
+    // so a chunk that fits for the whole range fits for any part of it.
+    const chunksFor = (handle, slugList = [...chosen.values()]) => {
+      const chunks = [];
+      let chunk = [];
+      for (const slug of slugList) {
+        const tried = [...chunk, slug];
+        if (
+          chunk.length &&
+          scopeQuery(handle, { repos: tried }, since, until).length >
+            SEARCH_QUERY_MAX
+        ) {
+          chunks.push(chunk);
+          chunk = [slug];
+        } else chunk = tried;
+      }
+      if (chunk.length) chunks.push(chunk);
+      return chunks;
+    };
+    const readRange = (handle, scope, from, to, depth = 0) => {
+      const q = scopeQuery(handle, scope, from, to);
+      let page = prManyPage(q, null);
+      if (!page.issueCount) return;
+      const what = scope.repos?.length === 1 ? scope.repos[0] : handle;
+      if (page.issueCount > 1000) {
+        if (from < to && depth < 16) {
+          const days = (Date.parse(to) - Date.parse(from)) / 86400000;
+          const mid = isoDay(
+            Date.parse(from) + Math.floor(days / 2) * 86400000,
+          );
+          readRange(handle, scope, from, mid, depth + 1);
+          readRange(
+            handle,
+            scope,
+            isoDay(Date.parse(mid) + 86400000),
+            to,
+            depth + 1,
+          );
+          return;
+        }
+        // One day over 1,000: cut out its busiest repo and read it alone.
+        const seen = new Map();
+        for (const n of page.nodes ?? []) {
+          const slug = n?.repository?.nameWithOwner;
+          if (slug) seen.set(slug, (seen.get(slug) ?? 0) + 1);
+        }
+        const busiest = [...seen.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+        if (scope.repos && scope.repos.length > 1) {
+          const cut = scope.repos.find(
+            (r) => r.toLowerCase() === busiest?.toLowerCase(),
+          );
+          const [one, rest] = cut
+            ? [[cut], scope.repos.filter((r) => r !== cut)]
+            : [
+                scope.repos.slice(0, scope.repos.length >> 1),
+                scope.repos.slice(scope.repos.length >> 1),
+              ];
+          readRange(handle, { repos: rest }, from, to, depth + 1);
+          readRange(handle, { repos: one }, from, to, depth + 1);
+          return;
+        }
+        if (!scope.repos) {
+          const rest = busiest && { excluded: [...scope.excluded, busiest] };
+          if (
+            rest &&
+            scopeQuery(handle, rest, from, to).length <= SEARCH_QUERY_MAX
+          ) {
+            readRange(handle, rest, from, to, depth + 1);
+            if (chosen.has(busiest.toLowerCase()))
+              readRange(handle, { repos: [busiest] }, from, to, depth + 1);
+            return;
+          }
+          // No room to cut out another repo (many small ones that day):
+          // read the chosen repos not cut out yet in repo: chunks instead.
+          const cut = new Set(scope.excluded.map((r) => r.toLowerCase()));
+          for (const repos of chunksFor(
+            handle,
+            [...chosen.values()].filter((r) => !cut.has(r.toLowerCase())),
+          ))
+            readRange(handle, { repos }, from, to, depth + 1);
+          return;
+        }
+        log(
+          `${what}: more than 1,000 pull requests merged on ${from}; counting the first 1,000.`,
+        );
+      } else if (page.issueCount > 300)
+        log(
+          `${what}: reading ${page.issueCount} pull requests merged ${from} to ${to}`,
+        );
+      const take = (nodes) => {
+        for (const n of nodes ?? []) {
+          const prs = out.get(
+            String(n?.repository?.nameWithOwner ?? "").toLowerCase(),
+          );
+          if (prs && n?.number) prs.set(n.number, prFromSearch(n));
+        }
+      };
+      take(page.nodes);
+      while (page.pageInfo?.hasNextPage) {
+        page = prManyPage(q, page.pageInfo.endCursor);
+        take(page.nodes);
+      }
+    };
+    if (chosen.size) {
+      const plans = handles.map((handle) => ({
+        handle,
+        chunks: chunksFor(handle),
+        wide: null,
+        counts: [],
+      }));
+      const probes = plans.flatMap((plan) => [
+        { plan, scope: { excluded: [] } },
+        ...plan.chunks.map((repos, i) => ({ plan, scope: { repos }, i })),
+      ]);
+      batched(
+        probes,
+        (p) =>
+          `search(type:ISSUE,first:0,query:${gqlString(scopeQuery(p.plan.handle, p.scope, since, until))}){issueCount}`,
+        {
+          size: SEARCH_BATCH,
+          search: true,
+          answer: (p, s) => {
+            if (p.scope.repos) p.plan.counts[p.i] = s.issueCount ?? 0;
+            else p.plan.wide = s.issueCount ?? 0;
+          },
+          // Unknown: read as if it held something.
+          missing: () => {},
+        },
+      );
+      // Pages to read n results: 25 a page, plus a first page per split.
+      const pages = (n) =>
+        n === undefined || n === null
+          ? 1
+          : Math.ceil(n / 25) + (n > 1000 ? Math.ceil(n / 1000) : 0);
+      for (const plan of plans) {
+        if (plan.wide === 0) continue;
+        const busy = plan.chunks
+          .map((repos, i) => ({ repos, n: plan.counts[i] }))
+          .filter((c) => c.n !== 0);
+        const chunkPages = busy.reduce((sum, c) => sum + pages(c.n), 0);
+        if (plan.wide !== null && pages(plan.wide) <= chunkPages)
+          readRange(plan.handle, { excluded: [] }, since, until);
+        else
+          for (const { repos } of busy)
+            readRange(plan.handle, { repos }, since, until);
+      }
+    }
+    return new Map([...out].map(([k, prs]) => [k, [...prs.values()]]));
+  };
   return {
     kind: "gh",
     viewer() {
@@ -1077,13 +1497,21 @@ export function createGhCliSource(
         );
         const acc = { found: new Map(), full: new Map(), partial: new Set() };
         searchRepos(login, `${year}-01-01`, `${year}-12-31`, acc);
-        for (const r of acc.found.values()) {
-          if (repos.has(r.nameWithOwner)) continue;
+        const added = [...acc.found.values()].filter(
+          (r) => !repos.has(r.nameWithOwner),
+        );
+        const counted = mergedCounts(
+          login,
+          added
+            .map((r) => r.nameWithOwner)
+            .filter((slug) => acc.partial.has(slug) || !acc.full.has(slug)),
+          year,
+        );
+        for (const r of added) {
           const slug = r.nameWithOwner;
-          r.contributions =
-            acc.partial.has(slug) || !acc.full.has(slug)
-              ? mergedCount(login, slug, year)
-              : acc.full.get(slug);
+          r.contributions = counted.has(slug)
+            ? counted.get(slug)
+            : acc.full.get(slug);
           repos.set(slug, r);
         }
       }
@@ -1146,6 +1574,27 @@ export function createGhCliSource(
         }
       }
       return [...out.values()];
+    },
+    // Batched versions of repo, pulls and releases that collect uses when a
+    // source offers them; the fixture and stats-export sources do not.
+    reposMany(slugs) {
+      loadFacts(slugs);
+      return new Map(
+        slugs.map((slug) => [
+          slug.toLowerCase(),
+          facts.get(slug.toLowerCase())?.repo ?? null,
+        ]),
+      );
+    },
+    pullsMany,
+    releasesMany(slugs) {
+      loadFacts(slugs);
+      return new Map(
+        slugs.map((slug) => [
+          slug.toLowerCase(),
+          facts.get(slug.toLowerCase())?.releases ?? [],
+        ]),
+      );
     },
     releases(slug) {
       return json([
@@ -1875,12 +2324,17 @@ export function collect(options = {}, deps = {}) {
   }
   if (source) {
     const wanted = parseCsv(options.repos);
-    const ghRepos = wanted.length
-      ? wanted.map(
-          (slug) =>
-            source.repo(slug) ?? { nameWithOwner: slug, isPrivate: true },
-        )
-      : source.contributions(year);
+    // A source with reposMany reads every repo in a few requests; a repo it
+    // cannot read (null) was logged there and is skipped.
+    const many = wanted.length && source.reposMany?.(wanted);
+    const ghRepos = !wanted.length
+      ? source.contributions(year)
+      : many
+        ? wanted.map((slug) => many.get(slug.toLowerCase())).filter(Boolean)
+        : wanted.map(
+            (slug) =>
+              source.repo(slug) ?? { nameWithOwner: slug, isPrivate: true },
+          );
     for (const r of ghRepos) {
       const id = r.nameWithOwner.toLowerCase();
       const owner = (
@@ -2024,14 +2478,21 @@ export function collect(options = {}, deps = {}) {
     }
   }
   if (source) {
-    for (const repo of repos.values()) {
-      if (!repo.sources.includes("gh")) continue;
-      const handles = authors.filter((a) => !a.includes("@"));
-      const raw = source.pulls(repo.slug, {
-        since: `${firstYear}-01-01`,
-        until: `${year}-12-31`,
-        authors: handles,
-      });
+    const ghList = [...repos.values()].filter((r) => r.sources.includes("gh"));
+    const range = {
+      since: `${firstYear}-01-01`,
+      until: `${year}-12-31`,
+      authors: authors.filter((a) => !a.includes("@")),
+    };
+    // Sources with pullsMany and releasesMany (gh) read every repo at once,
+    // in a few batched requests; the others answer one repo at a time.
+    const slugs = ghList.map((r) => r.slug);
+    const pullsBy = source.pullsMany?.(slugs, range) ?? null;
+    const releasesBy = source.releasesMany?.(slugs) ?? null;
+    for (const repo of ghList) {
+      const raw = pullsBy
+        ? (pullsBy.get(repo.id) ?? [])
+        : source.pulls(repo.slug, range);
       for (const p of raw) {
         const pr = normalizePr(p, repo.id, "gh");
         addPr(pr);
@@ -2044,7 +2505,10 @@ export function collect(options = {}, deps = {}) {
           }
         }
       }
-      for (const r of source.releases(repo.slug) ?? []) {
+      const repoReleases = releasesBy
+        ? (releasesBy.get(repo.id) ?? [])
+        : (source.releases(repo.slug) ?? []);
+      for (const r of repoReleases) {
         if (r.publishedAt && inWindow(r.publishedAt)) {
           releases.set(`${repo.id}@${r.tagName}`, {
             repo: repo.id,
