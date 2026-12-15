@@ -102,7 +102,13 @@ Write `stories.json` next to the edition:
 {
   "name": "Sam",
   "slides": [
-    { "kind": "opener" },
+    {
+      "kind": "opener",
+      "title": "bottom",
+      "visual": {
+        "html": "<div class=\"k-mesh\"></div><div class=\"k-upper\">…</div>"
+      }
+    },
     { "kind": "shipped" },
     {
       "kind": "build",
@@ -140,12 +146,15 @@ Write `stories.json` next to the edition:
 }
 ```
 
+**Draw their opener.** The first slide is art you make for this person, in their style: their contribution graph lighting up, their codebases merging into main, a terminal typing your own command, a sunburst of the hours they ship, their year written as code in their top language, or something of your own. Write it as SVG or HTML with the kit's classes (`k-mesh`, `k-type`, `k-draw`, `k-lit`…) and colour variables (`--k-a1`…), which wear the deck's theme. The deck draws the name, year and "wrapped." on a card over it at `title` (`top`, `center` or `bottom`); draw what must be seen in `k-upper` or `k-lower`, which end at the card, and keep labels in HTML. Bind every number (`{{totals.merged_prs}}`); use no colours, logos or names of your own. "The opener" in `references/story-catalog.md` has the guidelines, the kit and six worked examples to start from. Leave `visual` out for the built-in year in pixels.
+
 **Theme it from their brand.** Read `editions/<name>/brand-candidates.json` (colours, type style and, for full tracks only, a logo that `collect` found in their own repos) and choose a `theme` in the spirit of what they built. The rules are in "The theme" in `references/story-catalog.md`. Leave `theme` out to use the top candidates.
 
 Rules the renderer enforces:
 
 - **Numbers come only from `deck-stats.json`.** Put a number in copy as `{{path|format}}` (formats: `int`, `pct`, `x`, `hour`, `text`), e.g. `"{{builds.b1.pr_count}} pull requests, {{builds.b1.span_label|text}}."`. The big number is `"number": { "stat": "streak.days" }` (optional `format`, `prefix`, `suffix`, `offset`). Never type a number by hand.
 - Any slot you leave out gets sensible default copy, so `{ "kind": "weekday" }` is a complete slide.
+- The opener's art: kit classes and `x-…` names only, colours only from `--k-…` variables, no scripts, styles, SMIL, links or `url()` outside the art, at most 40 KB. `render` names anything it refuses.
 - `visual.type`: `frame` (browser or `"device": "phone"`), `scan` (frame with a check sweep and a PASS stamp), `clip`, `replay` (`style: "terminal"` or `"checks"`, up to 8 lines), `html` (inline SVG only, no scripts, links or external URLs), or leave it out for a product mock drawn in the theme's colours.
 - `caption` is the slide's one-line command or code comment (80 characters at most, numbers bound); `null` hides it.
 - Per-slide colours are optional 6-digit hex in `bg`, `ink`, `text_ink`; the theme covers the rest.

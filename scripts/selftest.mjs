@@ -8,6 +8,9 @@
 // deck's stats or HTML, and a deck with a planted leak (a hidden repo name, a
 // code name, an email, a local path, a pull request number) fails the audit.
 //
+// It also renders an opener drawn the way an agent draws one (the kit's
+// classes, the theme's colours, bound numbers) and checks it passes the audit.
+//
 // It also composes the deck's original music (the `music` command, which needs
 // no ffmpeg) and checks the WAV it writes: header, length and peak.
 //
@@ -32,7 +35,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(HERE, "code_wrapped.mjs");
-const YEAR = "2025";
+const YEAR = "2026";
 
 const SAM = "sam@rivera.example";
 const AUTHORS = `${SAM},samr`;
@@ -70,40 +73,40 @@ function ok(args) {
 }
 
 const COMMITS = [
-  ["2024-11-05T10:00:00Z", "feat: first editor", "src/editor/core.js"],
+  ["2025-11-05T10:00:00Z", "feat: first editor", "src/editor/core.js"],
   [
-    "2025-01-12T15:00:00Z",
+    "2026-01-12T15:00:00Z",
     "feat(editor): live preview pane (#12)",
     "src/editor/preview.js",
     "v1.0.0",
   ],
   [
-    "2025-01-13T16:00:00Z",
+    "2026-01-13T16:00:00Z",
     "feat(editor): split view (#14)",
     "src/editor/split.js",
   ],
   [
-    "2025-02-03T22:00:00Z",
+    "2026-02-03T22:00:00Z",
     "feat(sync): conflict resolver (#15)",
     "src/sync/merge.py",
   ],
   [
-    "2025-03-10T21:30:00Z",
+    "2026-03-10T21:30:00Z",
     "feat(sync): background sync (#16)",
     "src/sync/background.js",
     "v1.1.0",
   ],
   [
-    "2025-03-11T09:10:00Z",
+    "2026-03-11T09:10:00Z",
     "fix(sync): retry on wake",
     "src/sync/background.js",
   ],
   [
-    "2025-04-02T14:00:00Z",
+    "2026-04-02T14:00:00Z",
     "feat(share): public share links (#17)",
     "src/share/links.js",
   ],
-  ["2025-04-03T08:30:00Z", "docs: share links", "README.md"],
+  ["2026-04-03T08:30:00Z", "docs: share links", "README.md"],
 ];
 
 /** A public repository with a year of commits, made with one fast-import. */
@@ -182,13 +185,13 @@ function ghFixture() {
         pr(
           12,
           "feat(editor): live preview pane",
-          "2025-01-12T15:05:00Z",
+          "2026-01-12T15:05:00Z",
           "src/editor/preview.js",
         ),
         pr(
           17,
           "feat(share): public share links",
-          "2025-04-02T14:00:00Z",
+          "2026-04-02T14:00:00Z",
           "src/share/links.js",
         ),
       ],
@@ -196,37 +199,37 @@ function ghFixture() {
         pr(
           101,
           `feat(refunds): ${CODE_NAME} partial refunds`,
-          "2025-02-02T10:00:00Z",
+          "2026-02-02T10:00:00Z",
           "src/refunds/ledger.js",
         ),
         pr(
           102,
           "feat(refunds): refund webhooks",
-          "2025-02-09T11:00:00Z",
+          "2026-02-09T11:00:00Z",
           "src/refunds/hooks.js",
         ),
         pr(
           103,
           "fix(refunds): rounding on partial refunds",
-          "2025-02-10T23:00:00Z",
+          "2026-02-10T23:00:00Z",
           "src/refunds/ledger.js",
         ),
         pr(
           104,
           "feat(payouts): weekly payout batches",
-          "2025-04-14T09:00:00Z",
+          "2026-04-14T09:00:00Z",
           "src/payouts/batch.js",
         ),
         pr(
           105,
           "feat(payouts): payout export",
-          "2025-04-15T09:30:00Z",
+          "2026-04-15T09:30:00Z",
           "src/payouts/export.js",
         ),
         pr(
           106,
           "feat: audit trail export",
-          "2025-05-20T13:00:00Z",
+          "2026-05-20T13:00:00Z",
           "src/audit/export.js",
         ),
       ],
@@ -234,7 +237,7 @@ function ghFixture() {
         pr(
           7,
           "feat(entries): mood tags",
-          "2025-03-01T08:00:00Z",
+          "2026-03-01T08:00:00Z",
           "src/entries/mood.js",
         ),
       ],
@@ -243,7 +246,7 @@ function ghFixture() {
       "samr/kite": [
         {
           tagName: "v1.1.0",
-          publishedAt: "2025-03-10T21:40:00Z",
+          publishedAt: "2026-03-10T21:40:00Z",
           name: "v1.1.0",
         },
       ],
@@ -340,6 +343,96 @@ check("private names never reach the stats or the deck", () => {
         `${path.basename(file)} names a hidden term`,
       );
   }
+});
+
+// An opener as an agent draws it: kit classes, theme variables, bound numbers.
+const AGENT_OPENER = [
+  '<div class="k-mesh"></div><div class="k-upper"><div class="k-window">',
+  '<div class="k-bar">zsh</div><div class="k-code">',
+  '<span class="k-line k-type" style="--n:20"><span class="k-c1">❯</span> /code-wrapped {{year|text}}</span>',
+  '<span class="k-line k-type" style="--i:1;--n:28"><span class="k-c2">✓</span> {{totals.merged_prs}} pull requests merged</span>',
+  '<span class="k-line k-type" style="--i:2;--n:18"><span class="k-c2">✓</span> audit passed <span class="k-caret k-blink"></span></span>',
+  "</div></div></div>",
+].join("");
+
+check("the default opener is the year in pixels, one square a day", () => {
+  const html = readFileSync(deck.html, "utf8");
+  const stats = JSON.parse(readFileSync(deck.stats, "utf8"));
+  const art = /data-art="opener"[^>]*>([\s\S]*?)<\/div><div class="body">/.exec(
+    html,
+  );
+  assert.ok(art, "the opener has an art layer");
+  assert.equal(
+    art[1].match(/<rect /g)?.length,
+    stats.calendar.daily.length,
+    "one square per day of the year",
+  );
+});
+
+check("an opener drawn by the agent renders and passes the audit", () => {
+  const stories = path.join(scratch, "opener-stories.json");
+  const dist = path.join(scratch, "opener-dist");
+  writeFileSync(
+    stories,
+    JSON.stringify({
+      name: "Sam",
+      theme: {
+        default: { surface: "#221A16", accents: ["#FF6B35", "#2EC4B6"] },
+      },
+      slides: [
+        { kind: "opener", title: "bottom", visual: { html: AGENT_OPENER } },
+        { kind: "receipt" },
+      ],
+    }),
+  );
+  ok([
+    "render",
+    "--stats",
+    deck.stats,
+    "--stories",
+    stories,
+    "--out",
+    dist,
+    "--no-sound",
+  ]);
+  const html = path.join(dist, "index.html");
+  const text = readFileSync(html, "utf8");
+  assert.ok(text.includes('class="k-line k-type"'), "the art is in the deck");
+  const passed = cli(["audit", "--html", html, "--stats", deck.stats]);
+  assert.equal(passed.status, 0, `${passed.stdout}\n${passed.stderr}`);
+  // A number typed into the art is one the audit cannot check.
+  const typed = path.join(dist, "typed.html");
+  writeFileSync(
+    typed,
+    text.replace(
+      'data-art="opener" aria-hidden="true">',
+      "$&<span>99 releases</span>",
+    ),
+  );
+  const refused = cli(["audit", "--html", typed, "--stats", deck.stats]);
+  assert.equal(refused.status, 2, `${refused.stdout}\n${refused.stderr}`);
+  assert.match(refused.stdout + refused.stderr, /unbound-number/);
+  // Art that carries a script never renders.
+  writeFileSync(
+    stories,
+    JSON.stringify({
+      slides: [
+        { kind: "opener", visual: { html: "<script>alert(1)</script>" } },
+      ],
+    }),
+  );
+  const bad = cli([
+    "render",
+    "--stats",
+    deck.stats,
+    "--stories",
+    stories,
+    "--out",
+    dist,
+    "--no-sound",
+  ]);
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /may not use <script>/);
 });
 
 // Each planted value must make the audit refuse the deck (exit 2) with the

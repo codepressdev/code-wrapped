@@ -52,6 +52,7 @@ import {
   collectBrandCandidates,
   contrastRatio,
   FONT_STACKS,
+  gradientEnd,
   LOGO_CAP,
   luminance,
   normalizeHex,
@@ -89,6 +90,7 @@ export {
   contrastRatio,
   FALLBACK_THEME,
   FONT_STACKS,
+  gradientEnd,
   normalizeHex,
   resolveTheme,
   scanBrand,
@@ -3152,7 +3154,18 @@ export function computeEditionStats(raw, edition) {
         best.start === null ? null : shortDate(dateFromDoy(Y, best.start)),
       end_label: best.end === null ? null : shortDate(dateFromDoy(Y, best.end)),
     },
-    calendar: { daily },
+    calendar: {
+      daily,
+      // What landed in each quarter (Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec).
+      quarters: [0, 1, 2, 3].map((q) =>
+        daily
+          .slice(
+            dayOfYear(Y, q * 3 + 1, 1),
+            q === 3 ? daily.length : dayOfYear(Y, q * 3 + 4, 1),
+          )
+          .reduce((a, b) => a + b, 0),
+      ),
+    },
     weekday: {
       counts: weekday,
       shares_pct: weekday.map((n) => pct(n, total)),
@@ -3747,7 +3760,7 @@ function bindSpan(
   ctx,
   statPath,
   format = "int",
-  { offset = 0, cls = "", count: countUp = true } = {},
+  { offset = 0, cls = "", count: countUp = true, tag = "span" } = {},
 ) {
   if (!STAT_FORMATS.includes(format))
     throw new WrappedError(`Unknown number format "${format}" for ${statPath}`);
@@ -3766,7 +3779,7 @@ function bindSpan(
       : "";
   const off = offset ? ` data-offset="${offset}"` : "";
   const c = cls ? ` class="${cls}"` : "";
-  return `<span${c} data-stat="${escapeHtml(statPath)}" data-format="${format}"${off}${count}>${escapeHtml(text)}</span>`;
+  return `<${tag}${c} data-stat="${escapeHtml(statPath)}" data-format="${format}"${off}${count}>${escapeHtml(text)}</${tag}>`;
 }
 
 /** Escapes copy and turns {{path|format}} into bound, audited numbers. */
@@ -3804,9 +3817,19 @@ const VOID_TAGS = new Set([
 /**
  * Validates author-supplied slide visual HTML/SVG: an allow-list of tags, no
  * event handlers, scripts, styles blocks, external or javascript: URLs, and
- * balanced tags so it cannot break the slide's structure.
+ * balanced tags so it cannot break the slide's structure. With
+ * `{ opener: true, bind }` it checks opener art by the kit's stricter rules
+ * (see validateOpenerArt) and returns it with its numbers bound.
  */
-export function validateVisualHtml(html) {
+export function validateVisualHtml(html, options = {}) {
+  if (options.opener)
+    return validateOpenerArt(
+      html,
+      options.bind ??
+        (() => {
+          throw openerError("binds numbers only when the deck renders it");
+        }),
+    );
   const src = String(html ?? "");
   const stack = [];
   const re =
@@ -3854,6 +3877,268 @@ export function validateVisualHtml(html) {
   if (stack.length)
     throw new WrappedError(`Visual HTML leaves <${stack.pop()}> open`);
   return src;
+}
+
+// ------------------------------------------------------------ the opener kit
+//
+// The agent draws each person's opener as SVG or HTML that uses the kit in
+// template.html: motion classes (k-mesh, k-glow, k-type, k-draw, k-lit,
+// k-drift, k-pulse, k-blink), a few layout and window helpers, and colour
+// variables (--k-a1…) bound to the deck's theme. The art may not bring colours
+// of its own, styles, scripts or links: the deck draws the title over it.
+
+/** The opener art's size cap, in bytes of markup. */
+export const OPENER_ART_CAP_BYTES = 40 * 1024;
+
+/** Every class the kit styles. Opener art may use these and its own x-… names. */
+export const OPENER_KIT_CLASSES = Object.freeze(
+  (
+    "k-mesh k-glow k-type k-draw k-lit k-grow k-drift k-pulse k-blink " +
+    "k-full k-upper k-lower k-middle k-stack k-row " +
+    "k-window k-bar k-code k-line k-gutter k-caret k-pill " +
+    "k-c1 k-c2 k-c3 k-ink k-mut k-grad k-big k-small"
+  ).split(" "),
+);
+const KIT_CLASS_SET = new Set(OPENER_KIT_CLASSES);
+
+const OPENER_TAGS = new Set(
+  (
+    "svg g path rect circle ellipse line polyline polygon text tspan defs " +
+    "lineargradient radialgradient stop pattern clippath div span"
+  ).split(" "),
+);
+const SMIL_TAGS = new Set([
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "animatecolor",
+  "set",
+  "mpath",
+]);
+/** Attributes whose value is a colour: a kit variable, a #x-… paint server or a keyword. */
+const OPENER_PAINT_ATTRS = new Set(["fill", "stroke", "stop-color"]);
+const OPENER_ATTRS = new Set(
+  (
+    "class style id viewbox preserveaspectratio xmlns d x y x1 x2 y1 y2 cx cy r rx ry fx fy " +
+    "width height points transform offset pathlength gradientunits gradienttransform " +
+    "patternunits patterncontentunits patterntransform spreadmethod clippathunits clip-path " +
+    "fill stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-miterlimit " +
+    "opacity fill-opacity stroke-opacity stop-color stop-opacity fill-rule clip-rule " +
+    "text-anchor dominant-baseline font-size font-weight letter-spacing dx dy aria-hidden href xlink:href"
+  ).split(" "),
+);
+/** CSS properties opener art may set in `style`, besides custom properties. */
+const OPENER_STYLE_PROPS = new Set(
+  (
+    "fill stroke stop-color stop-opacity color background opacity fill-opacity stroke-opacity " +
+    "stroke-width transform transform-origin width height left top right bottom position " +
+    "font-size font-weight letter-spacing line-height text-align border-radius " +
+    "grid-row grid-column gap flex"
+  ).split(" "),
+);
+const CSS_FUNCTIONS = new Set(
+  (
+    "var calc min max clamp color-mix linear-gradient radial-gradient conic-gradient " +
+    "repeating-linear-gradient rotate translate translatex translatey scale matrix skewx skewy"
+  ).split(" "),
+);
+/** Words a value may use. No colour names: colours come from the kit's variables. */
+const CSS_WORDS = new Set(
+  (
+    "none transparent currentcolor to top bottom left right center at circle ellipse in srgb " +
+    "oklch oklab hsl shorter longer hue closest-side farthest-side closest-corner " +
+    "farthest-corner auto normal bold span start end middle absolute relative " +
+    "xmidymid xminymin xmaxymax xmidymin xmidymax meet slice round butt square miter bevel " +
+    "userspaceonuse objectboundingbox pad reflect repeat evenodd nonzero central hanging " +
+    "alphabetic true false"
+  ).split(" "),
+);
+/** A number standing on its own (not part of a word such as Q1 or v2). */
+const LOOSE_NUMBER_RE = /(?<![\p{L}_])\d[\d,.]*/gu;
+
+function openerError(what) {
+  return new WrappedError(`Opener art ${what}`);
+}
+
+/**
+ * Checks one CSS value: numbers, kit variables, a few functions and layout
+ * words. A colour written out (#hex, rgb(), a colour name), a quote, an
+ * escape or a url() to anything but a #x-… element in the art is refused.
+ */
+function checkOpenerValue(value, where) {
+  const v = String(value).trim();
+  const rest = v.replace(/url\(\s*#x-[\w-]+\s*\)/gi, " ");
+  if (/url\s*\(/i.test(rest))
+    throw openerError(
+      `may not use url() outside the deck, got ${where}="${clip(v, 60)}"`,
+    );
+  for (const m of rest.matchAll(
+    /(--[\w-]+)|([a-z_][\w-]*)\s*(\()?|(-?\d*\.?\d+(?:e-?\d+)?[a-z%]*)|([\s,()/*+-]+)|(.)/gi,
+  )) {
+    const [, custom, word, call, , , other] = m;
+    if (custom) continue;
+    if (word) {
+      const w = word.toLowerCase();
+      if (call ? CSS_FUNCTIONS.has(w) : CSS_WORDS.has(w)) continue;
+      throw openerError(
+        call
+          ? `may not use ${w}() in ${where}`
+          : /fill|stroke|color|background|--/.test(where)
+            ? `may not use "${word}" in ${where}: colours come from the kit's variables, such as var(--k-a1)`
+            : `may not use "${word}" in ${where}`,
+      );
+    }
+    if (other !== undefined)
+      throw openerError(
+        other === "#"
+          ? `may not write a colour by hand in ${where} ("${clip(v, 40)}"): use the kit's variables, such as var(--k-a1)`
+          : `may not use "${other}" in ${where}`,
+      );
+  }
+}
+
+function checkOpenerStyle(style) {
+  for (const decl of String(style).split(";")) {
+    if (!decl.trim()) continue;
+    const at = decl.indexOf(":");
+    if (at < 0) throw openerError(`has a style it cannot read: "${decl}"`);
+    const prop = decl.slice(0, at).trim().toLowerCase();
+    if (!/^--[\w-]+$/.test(prop) && !OPENER_STYLE_PROPS.has(prop))
+      throw openerError(`may not set ${prop} in style`);
+    checkOpenerValue(decl.slice(at + 1), `style ${prop}`);
+  }
+}
+
+function checkOpenerAttr(tag, name, value) {
+  if (name.startsWith("on"))
+    throw openerError(`may not use event handler ${name}`);
+  if (/^(?:href|xlink:href|src)$/.test(name) && !value.trim().startsWith("#"))
+    throw openerError(
+      `may not link outside the deck: ${name}="${clip(value, 60)}"`,
+    );
+  if (/javascript:|expression\s*\(|@import/i.test(value))
+    throw openerError(`attribute ${name} has a disallowed value`);
+  if (!OPENER_ATTRS.has(name))
+    throw openerError(`may not use the ${name} attribute on <${tag}>`);
+  if (name === "href") return;
+  if (name === "xmlns") {
+    if (value !== "http://www.w3.org/2000/svg")
+      throw openerError(
+        `may only use the SVG namespace, got xmlns="${clip(value, 60)}"`,
+      );
+    return;
+  }
+  if (name === "class") {
+    for (const c of value.split(/\s+/).filter(Boolean))
+      if (!KIT_CLASS_SET.has(c) && !/^x-[\w-]+$/.test(c))
+        throw openerError(
+          `uses class "${c}", which is neither a kit class nor its own x-… name`,
+        );
+    return;
+  }
+  if (name === "id") {
+    if (!/^x-[\w-]+$/.test(value))
+      throw openerError(`ids start with x-, got id="${clip(value, 40)}"`);
+    return;
+  }
+  if (name === "style") return checkOpenerStyle(value);
+  if (
+    OPENER_PAINT_ATTRS.has(name) ||
+    /[a-z(]/i.test(value) ||
+    value.includes("#")
+  ) {
+    if (name === "d" && /^[\s\d.,eE+\-MmLlHhVvCcSsQqTtAaZz]*$/.test(value))
+      return;
+    checkOpenerValue(value, name);
+  }
+}
+
+/**
+ * Validates and binds the agent's opener art. Returns the markup with every
+ * {{path|format}} bound like any slide copy, comments dropped. Refuses, with
+ * a message naming what it refused: tags outside the kit's list (script,
+ * style, foreignObject, SMIL animation, images, links), event handlers,
+ * links and url() outside the deck, colours written by hand, classes and ids
+ * that are not the kit's or x-…, a number typed by hand, and art over the cap.
+ */
+function validateOpenerArt(html, bind) {
+  const src = String(html ?? "");
+  const bytes = Buffer.byteLength(src);
+  if (bytes > OPENER_ART_CAP_BYTES)
+    throw openerError(
+      `is ${Math.ceil(bytes / 1024)} KB; the cap is ${OPENER_ART_CAP_BYTES / 1024} KB`,
+    );
+  const stack = [];
+  let out = "";
+  let last = 0;
+  const text = (segment) => {
+    if (!segment) return;
+    const inSvg = stack.includes("svg");
+    let s = "";
+    let from = 0;
+    for (const m of segment.matchAll(
+      /\{\{\s*([\w.-]+)\s*(?:\|\s*(\w+)\s*)?\}\}/g,
+    )) {
+      s += looseText(segment.slice(from, m.index));
+      s += bind(m[1], m[2] ?? "int", inSvg ? "tspan" : "span");
+      from = m.index + m[0].length;
+    }
+    out += s + looseText(segment.slice(from));
+  };
+  const looseText = (t) => {
+    if (/\{\{|\}\}/.test(t))
+      throw openerError(
+        `has a binding it cannot read: "${clip(t.trim(), 40)}"`,
+      );
+    const n = decodeEntities(t).match(LOOSE_NUMBER_RE);
+    if (n)
+      throw openerError(
+        `shows the number "${n[0]}" typed by hand: bind it, e.g. {{year|text}} or {{totals.merged_prs}}`,
+      );
+    return t.replace(/>/g, "&gt;");
+  };
+  const re =
+    /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][\w:-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>|<|>/g;
+  let m;
+  while ((m = re.exec(src))) {
+    if (m[0] === ">") continue;
+    text(src.slice(last, m.index));
+    last = m.index + m[0].length;
+    if (m[0] === "<") throw openerError("has a stray '<': escape it as &lt;");
+    if (m[0].startsWith("<!--")) continue;
+    const [, closing, rawTag, attrs, selfClose] = m;
+    const tag = rawTag.toLowerCase();
+    if (!OPENER_TAGS.has(tag))
+      throw openerError(
+        SMIL_TAGS.has(tag)
+          ? `may not use <${rawTag}>: SMIL animation cannot be seeked for the video; use a kit class such as k-draw or k-lit`
+          : `may not use <${rawTag}>`,
+      );
+    if (closing) {
+      if (stack.pop() !== tag)
+        throw openerError(`closes </${rawTag}> out of order`);
+      out += m[0];
+      continue;
+    }
+    for (const a of attrs.matchAll(
+      /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g,
+    ))
+      checkOpenerAttr(
+        tag,
+        a[1].toLowerCase(),
+        decodeEntities(a[2] ?? a[3] ?? a[4] ?? ""),
+      );
+    if (
+      /\bk-draw\b/.test(attrs) &&
+      !/\bpathlength\s*=\s*["']?1["'\s/>]/i.test(m[0])
+    )
+      throw openerError(`<${rawTag} class="k-draw"> needs pathLength="1"`);
+    out += m[0];
+    if (!selfClose) stack.push(tag);
+  }
+  text(src.slice(last));
+  if (stack.length) throw openerError(`leaves <${stack.pop()}> open`);
+  return out;
 }
 
 const ENTITIES = {
@@ -4771,8 +5056,64 @@ function slideStyle(ctx, slide, kind, build) {
   return {
     mode,
     type: t.type,
-    style: `--bg:${p.bg};--ink:${text};--mut:${p.muted};--cap:${caption};--a1:${a1};--a2:${a2};--a3:${a3};--on-a:${solid.on};--fill:${solid.fill};--pnl:${p.panel};--line:${p.line};--g1:${rgba(p.rawAccents[0], p.glowAlpha)};--g2:${rgba(p.rawAccents[1], p.glowAlpha)};--nw:${t.numberWeight};--rad:${t.radius}`,
+    style: `--bg:${p.bg};--ink:${text};--mut:${p.muted};--cap:${caption};--a1:${a1};--a2:${a2};--a3:${a3};--a-to:${gradientEnd(accents)};--on-a:${solid.on};--fill:${solid.fill};--pnl:${p.panel};--line:${p.line};--g1:${rgba(p.rawAccents[0], p.glowAlpha)};--g2:${rgba(p.rawAccents[1], p.glowAlpha)};--nw:${t.numberWeight};--rad:${t.radius}`,
   };
+}
+
+/** Where the deck draws the opener's name, year and "wrapped." over the art. */
+export const OPENER_TITLE_SPOTS = Object.freeze(["top", "center", "bottom"]);
+
+/** The colours of the person's top two languages, for art that means them. */
+function languageVars(stats) {
+  const color = (name) =>
+    name ? (LANGUAGE_COLORS[name] ?? LANGUAGE_COLORS.Other) : null;
+  const l1 = color(stats.languages?.top_name) ?? "var(--a1)";
+  const l2 = color(stats.languages?.second_name) ?? l1;
+  return `;--k-l1:${l1};--k-l2:${l2}`;
+}
+
+/**
+ * The opener a deck gets when stories.json draws none: the year in pixels.
+ * calendar.daily as a contribution graph, one row per week from January at
+ * the top, lighting up week by week; the longest streak glows. Any year draws,
+ * an empty one included.
+ */
+function pixelsArt(ctx, spot) {
+  const s = ctx.stats;
+  const daily = Array.isArray(s.calendar?.daily) ? s.calendar.daily : [];
+  const Y = s.year;
+  const offset = (new Date(Date.UTC(Y, 0, 1)).getUTCDay() + 6) % 7;
+  const days = daily.length || daysInYear(Y);
+  const doyOf = (d) =>
+    d ? dayOfYear(Y, Number(d.slice(5, 7)), Number(d.slice(8, 10))) : -1;
+  const lit = (s.streak?.days ?? 0) > 1;
+  const from = lit ? doyOf(s.streak.start) : -1;
+  const to = lit ? doyOf(s.streak.end) : -2;
+  const max = Math.max(1, ...daily.map((v) => Number(v) || 0));
+  // A week is a column of seven days; the year is two half-years, one above
+  // the other, drawn beside the title card, never under it.
+  const HALF = 27;
+  const PITCH = 10;
+  const GAP = 16;
+  const cols = [];
+  for (let doy = 0; doy < days; doy += 1) {
+    const v = Number(daily[doy]) || 0;
+    const w = Math.floor((doy + offset) / 7);
+    const level =
+      doy >= from && doy <= to
+        ? "ps"
+        : `p${v ? 1 + Math.min(2, Math.floor((v / max) * 2.999)) : 0}`;
+    const x = (w % HALF) * PITCH;
+    const y =
+      Math.floor(w / HALF) * (7 * PITCH + GAP) + ((doy + offset) % 7) * PITCH;
+    (cols[w] ??= []).push(`<rect x="${x}" y="${y}" class="${level}"/>`);
+  }
+  const groups = cols
+    .map((r, w) => `<g class="k-lit" style="--i:${w}">${r.join("")}</g>`)
+    .join("");
+  const region = spot === "top" ? "k-lower" : "k-upper";
+  const height = 2 * 7 * PITCH + GAP - (PITCH - 8.4);
+  return `<div class="${region} o-pixels"><svg viewBox="0 0 ${HALF * PITCH - (PITCH - 8.4)} ${height}" preserveAspectRatio="xMidYMid meet">${groups}</svg></div>`;
 }
 
 function slideHtml(ctx, slide, i, total) {
@@ -4780,6 +5121,25 @@ function slideHtml(ctx, slide, i, total) {
   if (!KIND_MODE[kind])
     throw new WrappedError(
       `Unknown slide kind "${kind}" (slide ${i + 1}); kinds: ${SLIDE_KINDS.join(", ")}`,
+    );
+  if (slide.title !== undefined) {
+    if (kind !== "opener")
+      throw new WrappedError(
+        `Slide ${i + 1}: "title" places the opener's title; a ${kind} slide has none`,
+      );
+    if (!OPENER_TITLE_SPOTS.includes(slide.title))
+      throw new WrappedError(
+        `Slide ${i + 1}: the opener's title is ${OPENER_TITLE_SPOTS.map((t) => `"${t}"`).join(", ")}, got "${slide.title}"`,
+      );
+  }
+  if (
+    kind === "opener" &&
+    slide.visual !== undefined &&
+    (typeof slide.visual?.html !== "string" ||
+      (slide.visual.type && slide.visual.type !== "html"))
+  )
+    throw new WrappedError(
+      `Slide ${i + 1}: the opener's visual is { "html": "<svg …>…</svg>" }, drawn with the kit`,
     );
   for (const key of ["bg", "ink", "text_ink"])
     if (slide[key] !== undefined && !COLOR_RE.test(slide[key]))
@@ -4819,6 +5179,7 @@ function slideHtml(ctx, slide, i, total) {
     : "";
   let vis = "";
   let after = "";
+  let before = "";
   let cls = "";
   switch (kind) {
     case "shipped":
@@ -4871,12 +5232,34 @@ function slideHtml(ctx, slide, i, total) {
     default:
       break;
   }
-  if (slide.visual?.html && kind !== "build" && kind !== "custom")
+  if (
+    slide.visual?.html &&
+    kind !== "build" &&
+    kind !== "custom" &&
+    kind !== "opener"
+  )
     vis = `<div class="custom">${validateVisualHtml(slide.visual.html)}</div>`;
   let body;
   if (kind === "opener") {
     const who = escapeHtml(ctx.name ? `${ctx.name}’s` : "Your");
-    body = `<div class="open">${cap}<div class="o-name a" style="--d:1">${who}</div><div class="o-year a" style="--d:2">${bindSpan(ctx, "year", "text")}</div><div class="o-w a" style="--d:3">wrapped.</div></div>`;
+    const art = slide.visual
+      ? validateVisualHtml(slide.visual.html, {
+          opener: true,
+          bind: (statPath, format, tag) => {
+            if (!STAT_FORMATS.includes(format))
+              throw new WrappedError(
+                `Opener art: unknown number format "${format}" for ${statPath}`,
+              );
+            return bindSpan(ctx, statPath, format, { tag });
+          },
+        })
+      : null;
+    const spot = slide.title ?? "bottom";
+    const capLine = cap.replace(' class="cap a" style="--d:0"', ' class="cap"');
+    before = `<div class="o-art" data-art="opener" aria-hidden="true">${art ?? pixelsArt(ctx, spot)}</div>`;
+    cls += ` t-${spot}`;
+    look.style += languageVars(ctx.stats);
+    body = `<div class="o-card o-${spot} a" style="--d:1">${capLine}<div class="o-name">${who}</div><div class="o-year">${bindSpan(ctx, "year", "text")}</div><div class="o-w">wrapped.</div></div>`;
   } else {
     const parts = [];
     if (lead)
@@ -4891,7 +5274,7 @@ function slideHtml(ctx, slide, i, total) {
     body = `${cap}${txt}${visBlock}${after}`;
     if (!vis && !after) cls += " solo";
   }
-  return `<section class="slide k-${kind} m-${look.mode} ty-${look.type}${cls}" data-kind="${kind}" data-dur="${dur}" style="${look.style}" aria-roledescription="slide" aria-label="${i + 1} of ${total}"><div class="body">${body}</div></section>`;
+  return `<section class="slide k-${kind} m-${look.mode} ty-${look.type}${cls}" data-kind="${kind}" data-dur="${dur}" style="${look.style}" aria-roledescription="slide" aria-label="${i + 1} of ${total}">${before}<div class="body">${body}</div></section>`;
 }
 
 // -------------------------------------------------------------------- render
@@ -5541,6 +5924,14 @@ export function auditDeck({
       });
     }
   }
+  for (const n of artNumbers(text))
+    findings.push({
+      check: "parity",
+      rule: "unbound-number",
+      where: "opener art",
+      match: n,
+      detail: "a number in the opener art that is not bound to deck-stats.json",
+    });
   auditMusic(text, doc, findings);
   const sMatch = /\/\*STATS\*\/([\s\S]*?)\/\*END\*\//.exec(text);
   let S = null;
@@ -5718,6 +6109,35 @@ export function auditDeck({
     }
   }
   return { ok: findings.length === 0, findings };
+}
+
+/**
+ * Numbers drawn in the opener art outside a bound span: each one is a number
+ * the audit cannot check against deck-stats.json. Walks the same tokens as
+ * the other scans, from the element marked data-art to its close.
+ */
+function artNumbers(html) {
+  const found = [];
+  let art = 0;
+  let bound = 0;
+  for (const m of String(html).matchAll(new RegExp(TOKEN_RE.source, "g"))) {
+    if (m[6] !== undefined) {
+      const tag = m[6].toLowerCase();
+      const opens = !m[5] && !m[0].endsWith("/>") && !VOID_TAGS.has(tag);
+      if (m[5]) {
+        if (bound) bound -= 1;
+        if (art) art -= 1;
+      } else if (art) {
+        if (!opens) continue;
+        art += 1;
+        if (bound) bound += 1;
+        else if (/\sdata-stat\s*=/.test(m[7])) bound = 1;
+      } else if (opens && /\sdata-art\s*=/.test(m[7])) art = 1;
+    } else if (m[8] !== undefined && art && !bound) {
+      found.push(...(decodeEntities(m[8]).match(LOOSE_NUMBER_RE) ?? []));
+    }
+  }
+  return found;
 }
 
 // Tags that start a new line on the page. Every other tag (b, span, u, abbr,

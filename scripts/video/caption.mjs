@@ -53,13 +53,42 @@ function toLines(html, inlineSep) {
 /**
  * The words a slide says, one line per block: its text block (lead, big
  * number, sentence), or for a slide without one (the opener) all its text
- * but its caption line.
+ * but its caption line and its drawn art; the receipt, whose text block is
+ * empty, reads as its heading and rows.
  * Chart labels and chips inside visuals are left out. Inline tags join
  * without a space, as the eye reads them.
  */
 export function slideText(slideHtml) {
   const block = textBlock(slideHtml);
-  return toLines(block ?? withoutCaptionLine(slideHtml), "");
+  const lines = toLines(block ?? withoutCaptionLine(withoutArt(slideHtml)), "");
+  return lines.length ? lines : receiptText(slideHtml);
+}
+
+/**
+ * The opener's drawn art is decoration (aria-hidden): the words are its title
+ * card. The art sits before the slide's body, so it ends where the body begins.
+ */
+const withoutArt = (html) =>
+  html.replace(
+    /<div\b[^>]*\bdata-art="opener"[^>]*>[\s\S]*?(?=<div class="body">)/,
+    "",
+  );
+
+/**
+ * The receipt has no text block: its words are its heading and its rows, each
+ * a label and a value ("merged PRs 12").
+ */
+function receiptText(html) {
+  const head = /<div class="ci-h">([\s\S]*?)<\/div>/.exec(html);
+  if (!head) return [];
+  const words = (h) => toLines(h, "").join(" ").replace(/^✓\s*/, "");
+  const rows = [
+    ...html.matchAll(
+      /<div class="cr\b[^"]*"[^>]*><span>([\s\S]*?)<\/span><span>([\s\S]*?)<\/span><\/div>/g,
+    ),
+  ].map((m) => `${words(m[1])} ${words(m[2])}`);
+  const title = words(head[1]);
+  return [rows.length ? `${title}: ${rows.join(", ")}` : title];
 }
 
 /** A slide's monospace caption line (`$ wrapped --year 2026`) is decoration, not words for a post. */

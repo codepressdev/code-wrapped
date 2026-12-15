@@ -274,7 +274,8 @@ export interface DeckStats {
     start_label: string | null;
     end_label: string | null;
   };
-  calendar: { daily: number[] };
+  /** daily: one count per day of the year; quarters: the same summed per quarter. */
+  calendar: { daily: number[]; quarters: number[] };
   weekday: {
     counts: number[];
     shares_pct: number[];
@@ -382,6 +383,8 @@ export interface StorySlide {
   duration_ms?: number;
   /** The one-line monospace caption above the slide; null hides it. */
   caption?: string | null;
+  /** opener only: where the deck draws the name and year over the art. */
+  title?: OpenerTitleSpot;
 }
 
 export type TypeStyle = "sans" | "serif" | "mono" | "rounded";
@@ -501,6 +504,8 @@ export declare function resolveTheme(input: {
   tracks: Record<string, ResolvedTheme>;
 };
 /** A solid accent behind text: white or near-black text and a fill nudged to 4.5:1. */
+/** Where a gradient from the first accent ends: the second, unless the blend would pass through green. */
+export declare function gradientEnd(accents: readonly string[]): string;
 export declare function accentFill(accent: string): {
   fill: string;
   on: string;
@@ -754,7 +759,24 @@ export declare function sanitize(options: CliOptions): {
 };
 export declare function resolveStat(stats: unknown, statPath: string): unknown;
 export declare function formatStat(value: unknown, format?: StatFormat): string;
-export declare function validateVisualHtml(html: string): string;
+/** Where the deck draws the opener's name, year and "wrapped." over its art. */
+export type OpenerTitleSpot = "top" | "center" | "bottom";
+export declare const OPENER_TITLE_SPOTS: readonly OpenerTitleSpot[];
+/** The classes the opener kit styles; opener art may use these and its own x-… names. */
+export declare const OPENER_KIT_CLASSES: readonly string[];
+/** The opener art's size cap, in bytes of markup. */
+export declare const OPENER_ART_CAP_BYTES: number;
+/**
+ * Validates a slide's visual markup. With `opener: true` it applies the
+ * opener kit's rules and binds {{path|format}} through `bind`.
+ */
+export declare function validateVisualHtml(
+  html: string,
+  options?: {
+    opener?: boolean;
+    bind?: (statPath: string, format: string, tag: "span" | "tspan") => string;
+  },
+): string;
 export declare function defaultStories(stats: DeckStats): Stories;
 export declare function render(options: {
   stats: string | DeckStats;

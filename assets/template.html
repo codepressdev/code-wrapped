@@ -342,7 +342,11 @@
         font-weight: var(--nw, 900);
         color: var(--a1);
         background: linear-gradient(90deg, var(--a1), var(--a2));
-        background: linear-gradient(90deg in oklch, var(--a1), var(--a2));
+        background: linear-gradient(
+          90deg in oklch,
+          var(--a1),
+          var(--a-to, var(--a2))
+        );
         -webkit-background-clip: text;
         background-clip: text;
         -webkit-text-fill-color: transparent;
@@ -463,16 +467,68 @@
         }
       }
 
-      /* opener: the year in the theme's gradient */
-      .open {
-        margin: auto 0;
+      /* opener: the agent's art, full-bleed, under a title the deck draws */
+      .k-opener .body {
+        justify-content: flex-end;
+      }
+      .o-art {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        overflow: hidden;
+        pointer-events: none;
+        color: var(--ink);
+        font-family: var(--font-mono);
+        font-size: max(11px, calc(var(--u) * 3.3));
+        line-height: 1.5;
+        /* the kit's colours: this deck's theme, never the art's own */
+        --k-a1: var(--a1);
+        --k-a2: var(--a2);
+        --k-a3: var(--a3);
+        --k-a-to: var(--a-to, var(--a2));
+        --k-bg: var(--bg);
+        --k-ink: var(--ink);
+        --k-mut: var(--mut);
+        --k-pnl: var(--pnl);
+        --k-line: var(--line);
+        --k-surface: var(--theme-surface);
+        --k-paper: var(--theme-paper);
+      }
+      .o-art svg {
+        display: block;
+        overflow: visible;
+      }
+      .o-card {
+        position: relative;
         display: flex;
         flex-direction: column;
-        gap: calc(var(--u) * 1.6);
+        gap: calc(var(--u) * 1.4);
+        padding: calc(var(--u) * 4.6) calc(var(--u) * 5.2);
+        border-radius: var(--R);
+        background: color-mix(in srgb, var(--bg) 90%, transparent);
+        border: 1px solid color-mix(in srgb, var(--a1) 42%, transparent);
+        box-shadow: 0 calc(var(--u) * 3) calc(var(--u) * 10) rgba(0, 0, 0, 0.32);
+        -webkit-backdrop-filter: blur(calc(var(--u) * 2.4));
+        backdrop-filter: blur(calc(var(--u) * 2.4));
+      }
+      .o-top {
+        margin-bottom: auto;
+      }
+      .o-center {
+        margin: auto;
+        align-items: center;
+        text-align: center;
+        min-width: 62%;
+      }
+      .o-bottom {
+        margin-top: auto;
+      }
+      .o-card .cap {
+        margin-bottom: calc(var(--u) * 0.6);
       }
       .o-name,
       .o-w {
-        font-size: calc(var(--u) * 8.5);
+        font-size: calc(var(--u) * 7.6);
         font-weight: 800;
         letter-spacing: -0.02em;
         line-height: 1.05;
@@ -484,10 +540,357 @@
       }
       .o-year {
         align-self: flex-start;
-        font-size: calc(var(--u) * 31);
+        font-size: calc(var(--u) * 27);
         line-height: 0.9;
         letter-spacing: -0.045em;
         padding: 0 0.04em 0.06em 0;
+      }
+      .o-center .o-year {
+        align-self: center;
+        font-size: calc(var(--u) * 22);
+      }
+      /* the year in pixels, the opener when stories.json draws none */
+      .o-pixels rect {
+        width: 8.4px;
+        height: 8.4px;
+        rx: 1.8px;
+        fill: color-mix(in srgb, var(--k-ink) 9%, transparent);
+      }
+      .o-pixels .p1 {
+        fill: color-mix(in oklch, var(--k-a1) 45%, var(--k-bg));
+      }
+      .o-pixels .p2 {
+        fill: var(--k-a1);
+      }
+      .o-pixels .p3 {
+        fill: var(--k-a2);
+      }
+      .o-pixels .ps {
+        fill: var(--k-a3);
+        filter: drop-shadow(0 0 3px var(--k-a3));
+      }
+
+      /* the opener kit. Every base style is the finished art; the keyframes
+         only bring it in, so seek() parks them and reduced motion shows the
+         end. One-shot entrances end by 2 s of slide time, before the cover. */
+      .k-full,
+      .k-upper,
+      .k-lower,
+      .k-middle {
+        position: absolute;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: calc(var(--u) * 2);
+      }
+      .k-full {
+        inset: 0;
+      }
+      .k-upper,
+      .k-lower,
+      .k-middle {
+        left: var(--px);
+        right: var(--px);
+      }
+      /* Upper and lower end at the title card's edge: --card-h is the card's
+         height, measured on the slide (an estimate until then). */
+      .k-opener {
+        --card-h: calc(var(--u) * 62);
+        --card-gap: calc(var(--u) * 3);
+      }
+      .k-upper {
+        top: var(--pt);
+        bottom: 50%;
+      }
+      .k-lower {
+        top: 50%;
+        bottom: var(--pb);
+      }
+      .t-bottom .k-upper {
+        bottom: calc(var(--pb) + var(--card-h) + var(--card-gap));
+      }
+      .t-top .k-lower {
+        top: calc(var(--pt) + var(--card-h) + var(--card-gap));
+      }
+      .t-center .k-upper {
+        bottom: calc(
+          (100% + var(--pb) - var(--pt) + var(--card-h)) / 2 + var(--card-gap)
+        );
+      }
+      .t-center .k-lower {
+        top: calc(
+          (100% + var(--pt) - var(--pb) + var(--card-h)) / 2 + var(--card-gap)
+        );
+      }
+      .k-middle {
+        top: var(--pt);
+        bottom: var(--pb);
+      }
+      /* text in a short region (the video's safe layout) shrinks to fit it */
+      .k-upper,
+      .k-lower,
+      .k-middle {
+        container-type: size;
+      }
+      :is(.k-upper, .k-lower, .k-middle) > * {
+        font-size: min(max(11px, calc(var(--u) * 3.3)), 5.6cqh);
+      }
+      .k-full > svg,
+      .k-upper > svg,
+      .k-lower > svg,
+      .k-middle > svg {
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+      }
+      .k-stack {
+        display: flex;
+        flex-direction: column;
+        gap: calc(var(--u) * 1.6);
+        min-height: 0;
+        max-height: 100%;
+      }
+      /* a drawing in a stack shrinks to leave its labels room */
+      .k-stack > svg {
+        flex: 0 1 auto;
+        width: 100%;
+        min-height: 0;
+      }
+      .k-row {
+        display: flex;
+        align-items: flex-end;
+        gap: calc(var(--u) * 2.4);
+      }
+      .k-window {
+        background: color-mix(in srgb, var(--k-pnl) 88%, transparent);
+        border: 1px solid var(--k-line);
+        border-radius: var(--R);
+        overflow: hidden;
+        box-shadow: 0 calc(var(--u) * 3) calc(var(--u) * 9) rgba(0, 0, 0, 0.3);
+        -webkit-backdrop-filter: blur(calc(var(--u) * 2.6));
+        backdrop-filter: blur(calc(var(--u) * 2.6));
+      }
+      .k-bar {
+        display: flex;
+        align-items: center;
+        gap: calc(var(--u) * 2.4);
+        padding: calc(var(--u) * 2) calc(var(--u) * 3);
+        color: var(--k-mut);
+        background: color-mix(in srgb, var(--k-ink) 6%, transparent);
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .k-bar::before {
+        content: "";
+        flex: none;
+        width: calc(var(--u) * 1.8);
+        height: calc(var(--u) * 1.8);
+        border-radius: 50%;
+        background: var(--k-a1);
+        box-shadow:
+          calc(var(--u) * 3) 0 0 var(--k-a2),
+          calc(var(--u) * 6) 0 0 var(--k-a3);
+        margin-right: calc(var(--u) * 6);
+      }
+      .k-code {
+        padding: calc(var(--u) * 3);
+        font-family: var(--font-mono);
+        line-height: 1.7;
+        color: var(--k-ink);
+        counter-reset: k-line;
+      }
+      .k-line {
+        display: block;
+        white-space: pre;
+        overflow: hidden;
+        text-overflow: clip;
+      }
+      .k-gutter > .k-line::before {
+        counter-increment: k-line;
+        content: counter(k-line);
+        display: inline-block;
+        width: 2.4ch;
+        margin-right: 1.4ch;
+        text-align: right;
+        color: var(--k-mut);
+      }
+      .k-pill {
+        display: inline-block;
+        padding: 0.3em 0.8em;
+        border-radius: 999px;
+        border: 1px solid currentColor;
+        white-space: nowrap;
+      }
+      .k-caret {
+        display: inline-block;
+        width: 0.6em;
+        height: 1.1em;
+        vertical-align: -0.15em;
+        background: var(--k-a1);
+      }
+      .k-c1 {
+        color: var(--k-a1);
+        fill: var(--k-a1);
+      }
+      .k-c2 {
+        color: var(--k-a2);
+        fill: var(--k-a2);
+      }
+      .k-c3 {
+        color: var(--k-a3);
+        fill: var(--k-a3);
+      }
+      .k-ink {
+        color: var(--k-ink);
+        fill: var(--k-ink);
+      }
+      .k-mut {
+        color: var(--k-mut);
+        fill: var(--k-mut);
+      }
+      .k-grad {
+        color: var(--k-a1);
+        background: linear-gradient(90deg in oklch, var(--k-a1), var(--k-a-to));
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .k-big {
+        font-family: var(--font);
+        font-size: calc(var(--u) * 12);
+        font-weight: var(--nw, 900);
+        line-height: 1;
+        letter-spacing: -0.03em;
+      }
+      .k-small {
+        font-size: max(11px, calc(var(--u) * 2.8));
+      }
+      /* a moving gradient in the three accents */
+      .k-mesh {
+        position: absolute;
+        inset: -20%;
+        filter: blur(calc(var(--u) * 9));
+        opacity: 0.8;
+        background: radial-gradient(
+          40% 30% at 50% 55%,
+          color-mix(in srgb, var(--k-a3) 70%, transparent),
+          transparent
+        );
+      }
+      .k-mesh::before,
+      .k-mesh::after {
+        content: "";
+        position: absolute;
+        width: 70%;
+        aspect-ratio: 1;
+        border-radius: 50%;
+      }
+      .k-mesh::before {
+        left: 4%;
+        top: 8%;
+        background: radial-gradient(circle, var(--k-a1), transparent 68%);
+      }
+      .k-mesh::after {
+        right: 2%;
+        bottom: 6%;
+        background: radial-gradient(circle, var(--k-a2), transparent 68%);
+      }
+      .slide.on .k-mesh::before {
+        animation: k-float 9s ease-in-out infinite alternate;
+      }
+      .slide.on .k-mesh::after {
+        animation: k-float 11s ease-in-out -4s infinite alternate-reverse;
+      }
+      @keyframes k-float {
+        from {
+          transform: translate(-14%, -8%) scale(1);
+        }
+        to {
+          transform: translate(16%, 12%) scale(1.25);
+        }
+      }
+      .k-glow {
+        filter: drop-shadow(0 0 calc(var(--u) * 2.4) var(--k-a1));
+      }
+      .slide.on .k-type {
+        animation: k-type min(calc(var(--n, 20) * 32ms), 0.7s)
+          steps(var(--n, 20), end) both;
+        animation-delay: min(calc(0.35s + var(--i, 0) * 0.3s), 1.3s);
+      }
+      @keyframes k-type {
+        from {
+          clip-path: inset(0 100% 0 0);
+        }
+        to {
+          clip-path: inset(0 0 0 0);
+        }
+      }
+      .k-draw {
+        stroke-dasharray: 1;
+      }
+      .slide.on .k-draw {
+        animation: k-draw 1s cubic-bezier(0.4, 0, 0.2, 1) both;
+        animation-delay: min(calc(0.15s + var(--i, 0) * 0.15s), 0.95s);
+      }
+      @keyframes k-draw {
+        from {
+          stroke-dashoffset: 1;
+        }
+        to {
+          stroke-dashoffset: 0;
+        }
+      }
+      .slide.on .k-lit {
+        animation: k-lit 0.35s ease-out both;
+        animation-delay: min(calc(0.2s + var(--i, 0) * 0.025s), 1.5s);
+      }
+      @keyframes k-lit {
+        from {
+          opacity: 0.12;
+        }
+      }
+      .k-grow {
+        transform-box: fill-box;
+        transform-origin: 50% 100%;
+      }
+      .slide.on .k-grow {
+        animation: k-grow 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+        animation-delay: min(calc(0.25s + var(--i, 0) * 0.15s), 1.1s);
+      }
+      @keyframes k-grow {
+        from {
+          transform: scaleY(0);
+        }
+      }
+      .slide.on .k-drift {
+        animation: k-drift 7s ease-in-out infinite alternate;
+        animation-delay: calc(var(--i, 0) * -1.3s);
+      }
+      @keyframes k-drift {
+        from {
+          translate: 0 calc(var(--u) * -1.6);
+        }
+        to {
+          translate: 0 calc(var(--u) * 1.6);
+        }
+      }
+      .k-pulse {
+        transform-box: fill-box;
+        transform-origin: 50% 50%;
+      }
+      .slide.on .k-pulse {
+        animation: k-pulse 1.8s ease-in-out infinite alternate;
+        animation-delay: calc(var(--i, 0) * -0.3s);
+      }
+      @keyframes k-pulse {
+        from {
+          opacity: 0.55;
+          scale: 0.94;
+        }
+      }
+      /* half a beat late, so the caret is lit at 2.5 s, when the video takes its cover */
+      .slide.on .k-blink {
+        animation: blink 1s steps(1) 0.5s infinite;
       }
 
       /* panels: the shared frame behind a chart, log or listing */
@@ -1601,7 +2004,9 @@
       @media (prefers-reduced-motion: reduce) {
         html:not([data-mode^="video"]) .slide,
         html:not([data-mode^="video"]) .slide::before,
-        html:not([data-mode^="video"]) .slide * {
+        html:not([data-mode^="video"]) .slide *,
+        html:not([data-mode^="video"]) .slide *::before,
+        html:not([data-mode^="video"]) .slide *::after {
           animation: none !important;
           transition: none !important;
         }
@@ -2050,6 +2455,10 @@
         function fit(el) {
           const body = el.querySelector(".body");
           if (!body) return;
+          // The opener's art regions end at its title card (see .t-bottom).
+          const card = el.querySelector(".o-card");
+          if (card && card.offsetHeight)
+            el.style.setProperty("--card-h", card.offsetHeight + "px");
           el.style.removeProperty("--vs");
           el.style.removeProperty("--ts");
           for (const n of el.querySelectorAll(".num")) {

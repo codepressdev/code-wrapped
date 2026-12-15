@@ -4,9 +4,9 @@
 
 Code Wrapped is an agent skill that turns your year of commits and merged pull requests into a story you can share: a phone-shaped, tap-through deck of full-bleed slides in one offline `index.html`, plus videos for social apps. **Shipped work comes first**: each thing you built gets its own slide, told as what it lets people do. The numbers (streaks, busiest week, peak hour, languages, agents) come after.
 
-<p align="center"><img src="docs/demo.gif" width="320" alt="A short Code Wrapped video: an opener reading Sam's 2025 wrapped, slides for what was shipped, a languages chart and a shipping receipt."></p>
+<p align="center"><img src="docs/demo.gif" width="320" alt="A short Code Wrapped video: an opener with Sam's 2026 wrapped over a contribution graph that lights up week by week, slides for what was shipped, a languages chart and a shipping receipt."></p>
 
-<p align="center"><sub>The 20-second cut, recorded by the <code>video</code> command from the self-test's made-up data.</sub></p>
+<p align="center"><sub>The 20-second cut, recorded by the <code>video</code> command from the self-test's made-up 2026. Its opener is the built-in year in pixels; your agent draws one of its own for you.</sub></p>
 
 Everything runs on your machine. Raw data never leaves it; only the final deck (and the videos, if you make them) are meant to be shared.
 
@@ -47,7 +47,7 @@ Without the optional tools the deck still renders, with drawn visuals, and still
 discover → collect → sanitize → media → (write stories.json) → render → audit → (video)
 ```
 
-Your agent runs these steps for you and asks what it cannot find out: which year, and how private each group of repositories is. You can also run the script yourself:
+Your agent runs these steps for you and asks what it cannot find out: which year, and how private each group of repositories is. It also draws your deck's opener in your style, from your own year and the brand of what you built. You can also run the script yourself:
 
 ```bash
 node scripts/code_wrapped.mjs help
@@ -120,7 +120,7 @@ The interactive deck plays the same score: `render` inlines it with the engine, 
 node scripts/selftest.mjs
 ```
 
-It needs only Node 24 and git. It builds a deck from made-up data (collect over a scratch git repository, sanitize, render, audit), checks that private names never reach it, and checks that the audit refuses a deck with a hidden name, email, local path, pull request number or commit SHA planted in it. It also composes the deck's music with `music` and checks the WAV's header, length and level. CI runs it on Linux, macOS and Windows.
+It needs only Node 24 and git. It builds a deck from made-up data (collect over a scratch git repository, sanitize, render, audit), checks that private names never reach it, and checks that the audit refuses a deck with a hidden name, email, local path, pull request number or commit SHA planted in it. It renders an opener drawn the way an agent draws one, and checks that it passes the audit and that a number typed into its art does not. It also composes the deck's music with `music` and checks the WAV's header, length and level. CI runs it on Linux, macOS and Windows.
 
 ## License
 

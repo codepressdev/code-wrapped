@@ -97,6 +97,48 @@ function fromHsl([h, s, l]) {
   return toHex([f(hue + 1 / 3) * 255, f(hue) * 255, f(hue - 1 / 3) * 255]);
 }
 
+/** The OKLCH hue of a colour, in degrees: the hue CSS blends in with `in oklch`. */
+function oklchHue(hex) {
+  const n = normalizeHex(hex).slice(1);
+  const [r, g, b] = [0, 2, 4].map((k) => {
+    const c = parseInt(n.slice(k, k + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  return ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360;
+}
+
+/** OKLCH hues from olive and lime to green, where a blend of warm and cool goes muddy. */
+const GREEN_HUES = [95, 160];
+const isGreen = (h) => h > GREEN_HUES[0] && h < GREEN_HUES[1];
+
+/** Whether the shorter way round the hue wheel from `a` to `b` passes through green. */
+function blendTurnsGreen(a, b) {
+  const h1 = oklchHue(a);
+  const h2 = oklchHue(b);
+  if (isGreen(h1) || isGreen(h2)) return false;
+  const d = ((h2 - h1 + 540) % 360) - 180;
+  for (let k = 1; k < 36; k += 1)
+    if (isGreen((((h1 + (d * k) / 36) % 360) + 360) % 360)) return true;
+  return false;
+}
+
+/**
+ * Where a gradient from the first accent ends: the second accent, unless the
+ * blend to it would pass through green (orange to teal, say); then the third,
+ * or the first again, a solid colour. A brand's own green is kept.
+ */
+export function gradientEnd(accents) {
+  const [a1, a2, a3] = accents;
+  if (!blendTurnsGreen(a1, a2)) return a2;
+  if (a3 && !blendTurnsGreen(a1, a3)) return a3;
+  return a1;
+}
+
 function hueDistance(a, b) {
   const d = Math.abs(toHsl(a)[0] - toHsl(b)[0]) % 360;
   return d > 180 ? 360 - d : d;
@@ -338,11 +380,6 @@ export const GLOW_ALPHA = { dark: 0.34, light: 0.26 };
 const WHITE = "#ffffff";
 
 /**
- * One slide's colours for a complete theme on its dark or light surface:
- * text at 4.5:1 and accents at 3:1 against the surface, both glow centres and
- * the panel behind a visual; the caption colour at 4.5:1 too.
- */
-/**
  * A solid accent that carries text (a "Merged" pill, a check badge): white or
  * near-black text, whichever reads better, and the fill moved in lightness
  * until that text reaches 4.5:1. A mid-tone brand colour reaches neither as is.
@@ -356,6 +393,11 @@ export function accentFill(accent) {
   return { fill: nudgeForContrast(hex, [on], 4.5), on };
 }
 
+/**
+ * One slide's colours for a complete theme on its dark or light surface:
+ * text at 4.5:1 and accents at 3:1 against the surface, both glow centres and
+ * the panel behind a visual; the caption colour at 4.5:1 too.
+ */
 export function slidePalette(theme, mode = "dark") {
   const dark = mode === "dark";
   const bg = dark ? theme.surface : theme.paper;
@@ -446,10 +488,18 @@ const CSS_DIRS = [
 /** In a monorepo, these hold the apps; the first app with any token wins. */
 const APP_PARENTS = ["apps", "packages", "sites"];
 
-function readCapped(file, read) {
+/**
+ * Reads one file of a clone, or null. A symlink is never followed, and nor is
+ * a file whose real path leaves the clone (through a linked folder), so a
+ * clone cannot hand the deck a colour, a type or a logo from elsewhere.
+ */
+function readCapped(file, read, rootReal) {
   try {
-    const st = fs.statSync(file);
-    if (!st.isFile() || st.size > BRAND_FILE_CAP) return null;
+    const st = fs.lstatSync(file);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > BRAND_FILE_CAP)
+      return null;
+    const real = fs.realpathSync(file);
+    if (rootReal && !real.startsWith(rootReal + path.sep)) return null;
     return read(file);
   } catch {
     return null;
@@ -485,7 +535,7 @@ const PRIORITY_NAME = /primary|brand|accent|theme|main|key|highlight/;
  * { colors: [{ hex, source, file, name? }], type, logo, files }. Reads only
  * the fixed file list above, each at most BRAND_FILE_CAP bytes.
  */
-function scanRoot(dir, read, budget) {
+function scanRoot(dir, read, budget, rootReal) {
   const colors = [];
   const types = [];
   const files = [];
@@ -495,7 +545,7 @@ function scanRoot(dir, read, budget) {
     const file = path.join(dir, rel);
     if (!fs.existsSync(file)) return null;
     budget.left -= 1;
-    const text = readCapped(file, read);
+    const text = readCapped(file, read, rootReal);
     if (text !== null) files.push(rel);
     return text;
   };
@@ -634,6 +684,12 @@ function rankColors(found) {
 export function scanBrand(dir, deps = {}) {
   const read = deps.readFile ?? ((f) => fs.readFileSync(f, "utf8"));
   const budget = { left: BRAND_FILE_LIMIT };
+  let rootReal;
+  try {
+    rootReal = fs.realpathSync(dir);
+  } catch {
+    return { root: null, colors: [], type: null, logo: null };
+  }
   const roots = ["."];
   for (const parent of APP_PARENTS) {
     try {
@@ -648,7 +704,7 @@ export function scanBrand(dir, deps = {}) {
     }
   }
   for (const rel of roots) {
-    const found = scanRoot(path.join(dir, rel), read, budget);
+    const found = scanRoot(path.join(dir, rel), read, budget, rootReal);
     if (found.colors.length)
       return {
         root: rel,
