@@ -96,6 +96,8 @@ export interface Deps {
   ffmpegPath?: string | null;
   runFfmpeg?: (args: string[]) => string;
   log?: (line: string) => void;
+  /** Clock, sleep and jitter for the gh source's retries and pacing (tests). */
+  ghRetry?: Pick<RetryOptions, "attempts" | "sleep" | "now" | "random">;
 }
 
 export interface GroupSpec {
@@ -458,19 +460,52 @@ export declare function buildIdentity(input?: {
   defaultEmails?: string[];
 }): Identity;
 export interface RetryOptions {
+  /** Tries per call, the first included. Default 6. */
   attempts?: number;
   sleep?: (ms: number) => void;
+  /** Milliseconds since the epoch. */
+  now?: () => number;
+  /** In [0, 1), for jitter. */
+  random?: () => number;
   /** Progress lines; stderr by default. */
   log?: (line: string) => void;
 }
-/** Wraps a gh runner so HTTP 5xx and timeouts are retried with backoff. */
+export interface GhSourceOptions extends RetryOptions {
+  /** Folder where answers are saved and read back before any request. */
+  cacheDir?: string | null;
+}
+export type GhFailure =
+  | { kind: "transient"; reason: string }
+  | { kind: "secondary"; reason: string; retryAfterMs: number | null }
+  | { kind: "primary"; reason: string };
+/** Sorts a failed gh call, or null when retrying will not fix it. */
+export declare function classifyGhFailure(error: unknown): GhFailure | null;
+export declare const GH_LIMIT_WAIT_CAP_MS: number;
+export declare const GH_CACHE_DIR: string;
+/** Saved answers older than this (by file mtime) are fetched again. */
+export declare const GH_CACHE_MAX_AGE_MS: number;
+export interface GhCall {
+  (args: string[], options?: { parse?: false; before?: () => void }): string;
+  (args: string[], options: { parse: true; before?: () => void }): unknown;
+}
+/**
+ * Wraps a gh runner so blips, cut-off answers and rate limits are retried:
+ * transient ones with backoff, limits after GitHub says they lift.
+ */
 export declare function retryingGh(
   runGh: (args: string[]) => string,
   options?: RetryOptions,
-): (args: string[]) => string;
+): GhCall;
+/** Holds calls to `limit` in any rolling `windowMs` (default 20 a minute). */
+export declare function searchPacer(options?: {
+  limit?: number;
+  windowMs?: number;
+  sleep?: (ms: number) => void;
+  now?: () => number;
+}): () => void;
 export declare function createGhCliSource(
   runGh?: (args: string[]) => string,
-  retry?: RetryOptions,
+  retry?: GhSourceOptions,
 ): GhSource;
 export declare function createFixtureSource(
   fixture: Record<string, unknown>,

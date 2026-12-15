@@ -59,8 +59,9 @@ node "$W" sanitize --run-dir ./wrapped-run          # add --split-by-group for e
 ```
 
 - Pass the repos the person chose with `--repos owner/name,...` (plus `--dirs` for local clones) so `collect` does not search everything again. Busy repos are fetched in date windows, so a year of thousands of pull requests still counts every one; it takes a while.
+- `collect --gh` waits out GitHub's blips and rate limits on its own (it says how long) and saves every answer under `<out>/.collect-cache/`. If it still stops, run the same command with the same `--out`: it resumes from what it already fetched. Answers saved more than a day ago are fetched again on their own, so a later run sees new pull requests; `--fresh` empties the folder and fetches everything again now. Pass `--out` to `discover` too and `collect` reuses its answers. The folder holds the same raw data as `raw_context.json` (titles, bodies, emails) and is local only like it.
 - `--author` takes every email and handle the person has used. Co-authored commits count; squash merges and merge commits are matched back to their pull requests; the same PR seen locally and on GitHub counts once.
-- Group selectors: `public`, `private`, `org:<name>`, `repo:<owner/name>`, a folder path or glob, or `*`. The last `:segment` is the privacy mode; leave it off for `--default-privacy`.
+- Group selectors: `public`, `private`, `org:<name>`, `repo:<owner/name>`, a folder path or glob, or `*`. The last `:segment` is the privacy mode; leave it off for `--default-privacy`. A repo belongs to the first group that matches it: a group whose repos all belong to earlier groups is left out with a warning, and a selector that matches no repo stops `collect` before it fetches anything.
 - `--redact-terms` adds code names, customers or anything else that must never appear.
 - `collect` writes `raw_context.json`. It holds names, titles, file paths and SHAs. **It stays on this machine.** Never paste it into chat, a deck or a commit.
 - `sanitize` writes, per edition under `editions/<name>/`:
@@ -181,7 +182,7 @@ Give the person the path to `index.html`, say which edition it is and what priva
 - tap the right or left side (or press the arrow keys or Space) to move, hold to pause, press `k` to pause or play;
 - the round speaker button beside pause turns on the deck's original music; it is off until tapped (`render --no-sound` leaves it out);
 - the file works offline and can be hosted anywhere as a static page;
-- only `index.html` and `favicon.svg` (and, if they made them, the files from `video`) are meant to be shared: `raw_context.json`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done.
+- only `index.html` and `favicon.svg` (and, if they made them, the files from `video`) are meant to be shared: `raw_context.json`, `.collect-cache/`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done.
 
 ## For video export
 

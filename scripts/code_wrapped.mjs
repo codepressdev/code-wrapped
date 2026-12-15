@@ -607,10 +607,38 @@ const CONTRIBUTIONS_QUERY = `query($from:DateTime!,$to:DateTime!){viewer{login c
 
 const PR_SEARCH_QUERY = `query($q:String!,$after:String,$first:Int!){search(type:ISSUE,query:$q,first:$first,after:$after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{repository{nameWithOwner isPrivate owner{login} primaryLanguage{name}}}}}}`;
 
-// Merged pull requests with what collect needs, 50 at a time. Commit and
-// author lists are capped: `gh pr list --json commits` asks GitHub for more
-// nodes than it allows.
-const PR_DETAIL_QUERY = `query($q:String!,$after:String){search(type:ISSUE,query:$q,first:50,after:$after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title body mergedAt headRefName author{login} mergedBy{login} labels(first:20){nodes{name}} milestone{title} files(first:100){nodes{path additions deletions}} commits(first:30){nodes{commit{oid messageHeadline messageBody authoredDate authors(first:5){nodes{email name user{login}}}}}}}}}}`;
+// Merged pull requests with what collect needs, 25 at a time. Lists are
+// capped so a page stays cheap in GitHub's GraphQL points (about 12 a page):
+// `gh pr list --json commits` asks for more nodes than it allows. Each commit
+// carries only its author; co-authors come from Co-authored-by trailers in
+// its message.
+const PR_DETAIL_QUERY = `query($q:String!,$after:String){search(type:ISSUE,query:$q,first:25,after:$after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title body mergedAt headRefName author{login} mergedBy{login} labels(first:10){nodes{name}} milestone{title} files(first:40){nodes{path additions deletions}} commits(first:20){nodes{commit{oid messageHeadline messageBody authoredDate author{email name user{login}}}}}}}}}`;
+
+/** A GitHub noreply address names its login: 12345+login@users.noreply.github.com. */
+const noreplyLogin = (email) =>
+  /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i.exec(email ?? "")?.[1] ??
+  null;
+
+/**
+ * A commit's authors as GitHub lists them: its author, then up to four
+ * co-authors from its Co-authored-by trailers.
+ */
+function commitAuthors(c) {
+  const authors = [];
+  if (c.author)
+    authors.push({
+      email: c.author.email,
+      name: c.author.name,
+      login: c.author.user?.login ?? null,
+    });
+  for (const ca of parseCoAuthors(c.messageBody).slice(0, 4))
+    authors.push({
+      email: ca.email,
+      name: ca.name,
+      login: noreplyLogin(ca.email),
+    });
+  return authors;
+}
 
 /** A search node in the shape `gh pr list --json` gives. */
 function prFromSearch(n) {
@@ -630,11 +658,7 @@ function prFromSearch(n) {
       messageHeadline: c.messageHeadline,
       messageBody: c.messageBody,
       authoredDate: c.authoredDate,
-      authors: (c.authors?.nodes ?? []).map((a) => ({
-        email: a.email,
-        name: a.name,
-        login: a.user?.login ?? null,
-      })),
+      authors: commitAuthors(c),
     })),
   };
 }
@@ -642,34 +666,208 @@ function prFromSearch(n) {
 /** A read-only GitHub source backed by the gh CLI. */
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
-const TRANSIENT_GH = /HTTP 5\d\d|timed? ?out|ETIMEDOUT|ECONNRESET/i;
+// What a failed gh call means, read from its error text.
+const TRANSIENT_GH =
+  /HTTP 5\d\d|timed? ?out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|connection reset|stream error|unexpected EOF|unexpected end of JSON/i;
+const SECONDARY_LIMIT_GH = /secondary rate limit|abuse/i;
+const PRIMARY_LIMIT_GH =
+  /API rate limit (?:already )?exceeded|"?RATE_LIMIT(?:ED)?\b/i;
+const RETRY_AFTER_GH = /retry-after:?\s*(\d+)/i;
+/** The longest wait for a used-up limit before giving up. */
+export const GH_LIMIT_WAIT_CAP_MS = 65 * 60 * 1000;
 
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 /**
- * gh with retries: GitHub answers heavy queries (a year of contributions on a
- * busy account) with 502/504 now and then. Transient failures are retried
- * up to `attempts` times; anything else fails at once.
+ * Sorts a failed gh call: "transient" (5xx, reset, timeout, a cut-off
+ * answer), "secondary" (GitHub's abuse limit), "primary" (the hourly API
+ * budget is used up), or null for an error retrying will not fix.
  */
-export function retryingGh(runGh, { attempts = 3, sleep = sleepSync } = {}) {
-  return (args) => {
+export function classifyGhFailure(error) {
+  if (error instanceof SyntaxError)
+    return { kind: "transient", reason: "a cut-off answer" };
+  const text = `${error?.stderr ?? ""}\n${error?.message ?? ""}`;
+  const stdout = typeof error?.stdout === "string" ? error.stdout : "";
+  if (
+    SECONDARY_LIMIT_GH.test(text) ||
+    (/HTTP 403/.test(text) && RETRY_AFTER_GH.test(text))
+  ) {
+    const after = RETRY_AFTER_GH.exec(text)?.[1];
+    return {
+      kind: "secondary",
+      reason: "GitHub's secondary rate limit",
+      retryAfterMs: after === undefined ? null : Number(after) * 1000,
+    };
+  }
+  if (PRIMARY_LIMIT_GH.test(text) || /"RATE_LIMIT(?:ED)?"/.test(stdout))
+    return { kind: "primary", reason: "GitHub's API rate limit" };
+  const transient = text.match(TRANSIENT_GH);
+  if (transient) return { kind: "transient", reason: transient[0] };
+  return null;
+}
+
+const minuteUtc = (ms) =>
+  `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+/**
+ * When the used-up API budget comes back, in ms, from one `gh api rate_limit`
+ * call: the latest reset among the GraphQL, search and core budgets that
+ * have nothing left. null when it cannot tell.
+ */
+function limitResetMs(runGh) {
+  try {
+    const resources = JSON.parse(runGh(["api", "rate_limit"]))?.resources;
+    const spent = ["graphql", "search", "core"]
+      .map((k) => resources?.[k])
+      .filter((r) => r && r.remaining === 0 && Number(r.reset) > 0);
+    return spent.length ? Math.max(...spent.map((r) => r.reset * 1000)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * gh with retries. GitHub answers heavy queries (a year of contributions on
+ * a busy account) with 502/504 now and then, cuts answers off, and limits
+ * how fast and how much one login may ask:
+ * - transient failures wait 2 to 30 s, doubling, with jitter;
+ * - the secondary limit waits for Retry-After, else 60 to 120 s;
+ * - a used-up API budget waits until it resets plus 5 s, logging once a
+ *   minute, and fails at once when that is more than 65 minutes away.
+ * Anything else fails at once. With `parse`, the answer is parsed inside
+ * the retried unit, so a cut-off answer is retried like any blip.
+ * `before` runs ahead of every request (pacing).
+ */
+export function retryingGh(
+  runGh,
+  {
+    attempts = 6,
+    sleep = sleepSync,
+    now = Date.now,
+    random = Math.random,
+    log = (line) => process.stderr.write(`${line}\n`),
+  } = {},
+) {
+  const waitForLimit = (what) => {
+    const reset = limitResetMs(runGh);
+    if (reset === null) {
+      sleep(60000 + Math.round(random() * 60000));
+      return;
+    }
+    const until = reset + 5000;
+    if (until - now() > GH_LIMIT_WAIT_CAP_MS)
+      throw new WrappedError(
+        `GitHub's API rate limit for this login is used up until ${minuteUtc(reset)} ("gh ${what}"). Run the same command again after that with the same --out: it resumes from the pages already fetched.`,
+      );
+    log(
+      `GitHub's API rate limit is used up; waiting until ${minuteUtc(until)} (about ${Math.max(1, Math.ceil((until - now()) / 60000))} min), then going on.`,
+    );
+    for (let left = until - now(); left > 0; left = until - now()) {
+      sleep(Math.min(60000, left));
+      const rest = until - now();
+      if (rest > 0)
+        log(
+          `Still waiting for GitHub's rate limit: about ${Math.ceil(rest / 60000)} min left.`,
+        );
+    }
+  };
+  return (args, { parse = false, before } = {}) => {
+    const what = args.slice(0, 2).join(" ");
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return runGh(args);
+        before?.();
+        const out = runGh(args);
+        if (!parse) return out;
+        const value = JSON.parse(out || "null");
+        if (
+          value?.errors?.some?.((e) => /^RATE_LIMIT(?:ED)?$/.test(e?.type)) &&
+          !value.data
+        )
+          throw Object.assign(new Error("GraphQL: RATE_LIMITED"), {
+            stderr: value.errors.map((e) => e.message).join("\n"),
+          });
+        return value;
       } catch (error) {
-        const text = `${error?.message ?? ""}\n${error?.stderr ?? ""}`;
-        if (!TRANSIENT_GH.test(text)) throw error;
-        if (attempt >= attempts) {
-          const what = args.slice(0, 2).join(" ");
+        if (error instanceof WrappedError) throw error;
+        const failure = classifyGhFailure(error);
+        if (!failure) throw error;
+        if (attempt >= attempts)
           throw new WrappedError(
-            `GitHub did not answer "gh ${what}" after ${attempts} tries (${text.match(TRANSIENT_GH)[0]}). Try again in a minute, or narrow the run with --repos.`,
+            `GitHub did not answer "gh ${what}" after ${attempts} tries (${failure.reason}). Try again in a minute: with the same --out it reuses what was already fetched. Or narrow the run with --repos.`,
           );
+        if (failure.kind === "primary") waitForLimit(what);
+        else if (failure.kind === "secondary")
+          sleep(failure.retryAfterMs ?? 60000 + Math.round(random() * 60000));
+        else {
+          const step = Math.min(30000, 2000 * 2 ** (attempt - 1));
+          sleep(Math.max(2000, Math.round(step * (0.75 + random() * 0.25))));
         }
-        sleep(1000 * 2 ** (attempt - 1));
       }
     }
+  };
+}
+
+/**
+ * Holds searches to `limit` in any rolling `windowMs`: GitHub allows 30
+ * search requests a minute per login, shared with other tools.
+ */
+export function searchPacer({
+  limit = 20,
+  windowMs = 60000,
+  sleep = sleepSync,
+  now = Date.now,
+} = {}) {
+  const stamps = [];
+  return () => {
+    for (;;) {
+      const t = now();
+      while (stamps.length && stamps[0] <= t - windowMs) stamps.shift();
+      if (stamps.length < limit) {
+        stamps.push(t);
+        return;
+      }
+      sleep(stamps[0] + windowMs - t);
+    }
+  };
+}
+
+/** Folder of GitHub answers a run keeps so a re-run can resume: local only. */
+export const GH_CACHE_DIR = ".collect-cache";
+/** A saved answer older than this is fetched again, so a later run sees new work. */
+export const GH_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * GitHub answers saved one file each under `dir`, named by the sha256 of
+ * the request (query and variables). Written to a temp file and renamed, so
+ * a run killed mid-write leaves no half file. An unreadable file, or one
+ * written more than a day before `now()`, is a miss.
+ */
+function answerCache(dir, now = Date.now) {
+  const file = (args) =>
+    path.join(
+      dir,
+      `${crypto.createHash("sha256").update(JSON.stringify(args)).digest("hex")}.json`,
+    );
+  return {
+    get(args) {
+      try {
+        const target = file(args);
+        if (now() - fs.statSync(target).mtimeMs > GH_CACHE_MAX_AGE_MS)
+          return null;
+        return { value: JSON.parse(fs.readFileSync(target, "utf8")) };
+      } catch {
+        return null;
+      }
+    },
+    set(args, value) {
+      fs.mkdirSync(dir, { recursive: true });
+      const target = file(args);
+      const temp = `${target}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+      fs.writeFileSync(temp, JSON.stringify(value));
+      fs.renameSync(temp, target);
+    },
   };
 }
 
@@ -677,22 +875,46 @@ export function createGhCliSource(
   runGh = (args) => runBinary("gh", args),
   retry = {},
 ) {
-  const gh = retryingGh(runGh, retry);
   const log = retry.log ?? ((line) => process.stderr.write(`${line}\n`));
-  const json = (args) => JSON.parse(gh(args) || "null");
+  const gh = retryingGh(runGh, { ...retry, log });
+  const pace = searchPacer({ sleep: retry.sleep, now: retry.now });
+  const cache = retry.cacheDir
+    ? answerCache(retry.cacheDir, retry.now ?? Date.now)
+    : null;
+  let reused = false;
+  // Answers are read from the cache before any request and saved after,
+  // unless `fresh` (signed media links in HTML bodies expire within minutes).
+  const json = (args, { search = false, fresh = false } = {}) => {
+    const keep = cache && !fresh;
+    const hit = keep ? cache.get(args) : null;
+    if (hit) {
+      if (!reused)
+        log(
+          `Reusing GitHub answers saved by an earlier run in ${retry.cacheDir}; add --fresh to fetch everything again.`,
+        );
+      reused = true;
+      return hit.value;
+    }
+    const value = gh(args, { parse: true, before: search ? pace : undefined });
+    if (keep && value !== null && !value?.errors) cache.set(args, value);
+    return value;
+  };
   const searchPage = (q, after, first = 100) =>
-    json([
-      "api",
-      "graphql",
-      "-f",
-      `query=${PR_SEARCH_QUERY}`,
-      "-f",
-      `q=${q}`,
-      "-F",
-      `after=${after ?? "null"}`,
-      "-F",
-      `first=${first}`,
-    ])?.data?.search ?? { issueCount: 0, nodes: [], pageInfo: {} };
+    json(
+      [
+        "api",
+        "graphql",
+        "-f",
+        `query=${PR_SEARCH_QUERY}`,
+        "-f",
+        `q=${q}`,
+        "-F",
+        `after=${after ?? "null"}`,
+        "-F",
+        `first=${first}`,
+      ],
+      { search: true },
+    )?.data?.search ?? { issueCount: 0, nodes: [], pageInfo: {} };
   // Every repo where `login` merged a pull request in [from, to], private
   // ones included. Search stops at 1,000 results, so a busy range excludes
   // its biggest repo and asks again, and splits in half when the query
@@ -752,16 +974,19 @@ export function createGhCliSource(
     }
   };
   const prPage = (q, after) =>
-    json([
-      "api",
-      "graphql",
-      "-f",
-      `query=${PR_DETAIL_QUERY}`,
-      "-f",
-      `q=${q}`,
-      "-F",
-      `after=${after ?? "null"}`,
-    ])?.data?.search ?? { issueCount: 0, nodes: [], pageInfo: {} };
+    json(
+      [
+        "api",
+        "graphql",
+        "-f",
+        `query=${PR_DETAIL_QUERY}`,
+        "-f",
+        `q=${q}`,
+        "-F",
+        `after=${after ?? "null"}`,
+      ],
+      { search: true },
+    )?.data?.search ?? { issueCount: 0, nodes: [], pageInfo: {} };
   const mergedCount = (login, slug, year) =>
     searchPage(
       `author:${login} is:pr is:merged merged:${year}-01-01..${year}-12-31 repo:${slug}`,
@@ -908,20 +1133,26 @@ export function createGhCliSource(
       ]);
     },
     pullHtml(slug, number) {
-      return json([
-        "api",
-        `repos/${slug}/pulls/${number}`,
-        "-H",
-        "Accept: application/vnd.github.full+json",
-      ]);
+      return json(
+        [
+          "api",
+          `repos/${slug}/pulls/${number}`,
+          "-H",
+          "Accept: application/vnd.github.full+json",
+        ],
+        { fresh: true },
+      );
     },
     releaseHtml(slug, tag) {
-      return json([
-        "api",
-        `repos/${slug}/releases/tags/${tag}`,
-        "-H",
-        "Accept: application/vnd.github.full+json",
-      ]);
+      return json(
+        [
+          "api",
+          `repos/${slug}/releases/tags/${tag}`,
+          "-H",
+          "Accept: application/vnd.github.full+json",
+        ],
+        { fresh: true },
+      );
     },
     download(url) {
       return downloadMedia(url);
@@ -1051,14 +1282,25 @@ export function createFixtureSource(fixture, baseDir = process.cwd()) {
   };
 }
 
-function sourceFromOptions(options, deps) {
+/**
+ * The GitHub source a command asked for. With `runDir`, gh answers are saved
+ * under <runDir>/.collect-cache so a re-run resumes; --fresh empties it first.
+ */
+function sourceFromOptions(options, deps, { runDir = null } = {}) {
   if (deps.ghSource) return deps.ghSource;
   if (options["gh-fixture"]) {
     const file = path.resolve(String(options["gh-fixture"]));
     return createFixtureSource(readJson(file), path.dirname(file));
   }
-  if (options.gh) return createGhCliSource(deps.runGh, { log: deps.log });
-  return null;
+  if (!options.gh) return null;
+  const cacheDir = runDir ? path.join(String(runDir), GH_CACHE_DIR) : null;
+  if (cacheDir && options.fresh)
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  return createGhCliSource(deps.runGh, {
+    log: deps.log,
+    ...deps.ghRetry,
+    cacheDir,
+  });
 }
 
 function visibilityOf(isPrivate) {
@@ -1073,7 +1315,7 @@ export function discover(options = {}, deps = {}) {
   const orgs = parseCsv(options.orgs).map((o) => o.toLowerCase());
   const authors = parseCsv(options.author);
   const repos = new Map();
-  const source = sourceFromOptions(options, deps);
+  const source = sourceFromOptions(options, deps, { runDir: options.out });
   let viewerLogin = null;
   if (source) {
     viewerLogin = source.viewer()?.login ?? null;
@@ -1213,6 +1455,39 @@ export function matchSelector(selector, repo) {
 
 // ------------------------------------------------------------------- collect
 
+/**
+ * Checks --group selectors against the repo list before any pull request is
+ * fetched, so a bad one never throws away a long fetch. A repo belongs to
+ * the first group that matches it. A group whose every repo an earlier group
+ * already claims is left out (removed from `groups`) with a warning. A
+ * selector that matches no repo at all fails: it is most likely a typo, and
+ * leaving it out would quietly give its repos the default privacy.
+ */
+function resolveGroups(
+  groups,
+  repos,
+  log = (line) => process.stderr.write(`${line}\n`),
+) {
+  const owner = repos.map((repo) =>
+    groups.find((g) => matchSelector(g.selector, repo)),
+  );
+  for (const g of [...groups]) {
+    if (owner.includes(g)) continue;
+    const matched = repos.filter((r) => matchSelector(g.selector, r));
+    if (!matched.length)
+      throw new WrappedError(
+        `Group "${g.name}" (${g.selector}) matches none of the ${repos.length} repos found. Check the selector against \`discover\`. Nothing was fetched yet.`,
+      );
+    const earlier = [
+      ...new Set(matched.map((r) => owner[repos.indexOf(r)].name)),
+    ];
+    log(
+      `warning: group "${g.name}" (${g.selector}) is left out: its ${matched.length} repo(s) already belong to group ${earlier.map((n) => `"${n}"`).join(", ")}, listed before it. Put it first to give them its privacy.`,
+    );
+    groups.splice(groups.indexOf(g), 1);
+  }
+}
+
 function normalizePr(raw, repoId, source) {
   const commits = (raw.commits ?? []).map((c) => {
     const authors = c.authors ?? [];
@@ -1321,7 +1596,7 @@ export function collect(options = {}, deps = {}) {
     options.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const zone = makeZoner(timezone);
   const authors = parseCsv(options.author);
-  const source = sourceFromOptions(options, deps);
+  const source = sourceFromOptions(options, deps, { runDir: options.out });
   const viewerLogin = source ? (source.viewer()?.login ?? null) : null;
   const groups = (
     Array.isArray(options.group)
@@ -1405,6 +1680,7 @@ export function collect(options = {}, deps = {}) {
     throw new WrappedError(
       "No repositories: pass --dirs, --repos with --gh, or --gh.",
     );
+  resolveGroups(groups, [...repos.values()], deps.log);
 
   const identity = buildIdentity({
     authors,
@@ -1575,13 +1851,6 @@ export function collect(options = {}, deps = {}) {
       group?.privacy ??
       defaultPrivacy ??
       (repo.visibility === "public" ? "full" : "generalized");
-  }
-  // A mistyped selector would quietly give its repos the default privacy.
-  for (const g of groups) {
-    if (!repoList.some((r) => r.group === g.slug))
-      throw new WrappedError(
-        `Group "${g.name}" (${g.selector}) matches none of the ${repoList.length} repos collected. Check the selector against \`discover\`.`,
-      );
   }
 
   const raw = {
@@ -4816,7 +5085,7 @@ export async function media(options = {}, deps = {}) {
   }
   const source =
     sourceFromOptions(options, deps) ??
-    createGhCliSource(deps.runGh, { log: deps.log });
+    createGhCliSource(deps.runGh, { log: deps.log, ...deps.ghRetry });
   const rawDir = ensureDir(path.join(runDir, "media", "raw"));
   const repoById = new Map(raw.repos.map((r) => [r.id, r]));
   const candidates = [];
@@ -5508,6 +5777,7 @@ const BOOLEAN_FLAGS = new Set([
   "gh",
   "json",
   "split-by-group",
+  "fresh",
   "help",
   "print-score",
   "no-sound",
@@ -5543,9 +5813,9 @@ export function parseArgs(argv) {
 
 export const USAGE = `code_wrapped.mjs <command> [options]
 
-  discover  [--dirs a,b] [--gh] [--orgs x,y] [--year YYYY] [--json]
+  discover  [--dirs a,b] [--gh] [--orgs x,y] [--year YYYY] [--json] [--out <run-dir> [--fresh]]
   collect   --out <run-dir> [--year YYYY] [--cutoff MM-DD] [--dirs a,b] [--repos o/r,..]
-            [--gh | --gh-fixture f.json] [--author emails,handles] [--timezone tz]
+            [--gh | --gh-fixture f.json] [--fresh] [--author emails,handles] [--timezone tz]
             [--group name=selector[:full|generalized|metrics-only]]... [--default-privacy mode]
             [--redact-terms a,b]
   sanitize  --run-dir <dir> [--split-by-group]
