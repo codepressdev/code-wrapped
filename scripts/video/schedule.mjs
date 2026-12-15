@@ -11,7 +11,7 @@ export const SHORT_CAP_MS = 20_000;
 export const MIN_SLIDE_MS = 2_000;
 /** Entrance animations, count-ups and the receipt print settle by about 2 s of slide time. */
 export const ENTRANCE_MS = 2_000;
-/** When the opener has settled: its gift tag has swung in. */
+/** When the opener has settled: its name and year have risen in. */
 export const COVER_AT_MS = 2_500;
 
 const SLIDE_RE = /<section\b([^>]*\bclass="slide\b[^"]*"[^>]*)>/g;

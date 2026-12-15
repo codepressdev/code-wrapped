@@ -98,6 +98,8 @@ export interface Deps {
   log?: (line: string) => void;
   /** Clock, sleep and jitter for the gh source's retries and pacing (tests). */
   ghRetry?: Pick<RetryOptions, "attempts" | "sleep" | "now" | "random">;
+  /** Stands in for reading a brand file during collect's brand scan. */
+  readBrandFile?: (file: string) => string;
 }
 
 export interface GroupSpec {
@@ -367,12 +369,144 @@ export interface StorySlide {
   ink?: string;
   text_ink?: string;
   duration_ms?: number;
+  /** The one-line monospace caption above the slide; null hides it. */
+  caption?: string | null;
+}
+
+export type TypeStyle = "sans" | "serif" | "mono" | "rounded";
+export type CornerStyle = "round" | "soft" | "square";
+
+/** One theme: colours as 3- or 6-digit hex, 2–3 accents. */
+export interface ThemeSpec {
+  surface?: string;
+  paper?: string;
+  accents?: string[];
+  type?: TypeStyle;
+  corners?: CornerStyle;
+}
+
+/** stories.json `theme`: the deck's default and optional per-track themes, by deck-stats track id. */
+export interface StoriesTheme {
+  default?: ThemeSpec;
+  tracks?: Record<string, ThemeSpec>;
 }
 
 export interface Stories {
   name?: string;
+  theme?: StoriesTheme;
   slides: StorySlide[];
 }
+
+/** A complete theme: a dark surface, a light paper, three accents. */
+export interface ResolvedTheme {
+  surface: string;
+  paper: string;
+  accents: string[];
+  type: TypeStyle;
+  corners: CornerStyle;
+  font: string;
+  numberWeight: number;
+  radius: number;
+}
+
+export interface SlidePalette {
+  mode: "dark" | "light";
+  bg: string;
+  text: string;
+  muted: string;
+  caption: string;
+  accents: string[];
+  onAccent: string;
+  /** A solid accent (pill, badge) that carries onAccent text at 4.5:1 or better. */
+  fill: string;
+  panel: string;
+  line: string;
+  glow: string[];
+  glowAlpha: number;
+  rawAccents: string[];
+}
+
+export interface BrandColor {
+  hex: string;
+  source: "tailwind" | "css" | "manifest" | "meta" | "logo";
+  sources?: string[];
+  score?: number;
+  file?: string;
+  name?: string | null;
+}
+
+/** One clone's brand scan (local only: it names files and may hold a logo). */
+export interface BrandScan {
+  root: string | null;
+  colors: BrandColor[];
+  type: TypeStyle | null;
+  logo: { file: string; svg: string } | null;
+}
+
+/** An edition's brand-candidates.json, keyed by deck-stats track id. */
+export interface BrandCandidates {
+  schema_version?: number;
+  kind?: string;
+  main: string | null;
+  tracks: Record<
+    string,
+    {
+      privacy?: Privacy;
+      colors: Array<{ hex: string; source?: string; name?: string }>;
+      type: TypeStyle | null;
+      logo?: string;
+    }
+  >;
+}
+
+export declare const FALLBACK_THEME: Readonly<Required<ThemeSpec>>;
+export declare const FONT_STACKS: Record<TypeStyle, string>;
+export declare function normalizeHex(value: unknown): string | null;
+export declare function contrastRatio(a: string, b: string): number;
+export declare function typeStyleOf(fontFamily: string): TypeStyle | null;
+export declare function validateTheme(
+  input: unknown,
+  where?: string,
+  warn?: (message: string) => void,
+): ThemeSpec;
+export declare function themeFromCandidates(
+  candidates: {
+    colors?: Array<{ hex: string }>;
+    type?: TypeStyle | null;
+  } | null,
+): ThemeSpec | null;
+export declare function completeTheme(
+  partial: ThemeSpec,
+  base?: Required<ThemeSpec>,
+): ResolvedTheme;
+export declare function resolveTheme(input: {
+  storiesTheme?: unknown;
+  candidates?: BrandCandidates | null;
+  trackIds?: string[];
+  warn?: (message: string) => void;
+}): {
+  source: "stories" | "scan" | "fallback";
+  default: ResolvedTheme;
+  tracks: Record<string, ResolvedTheme>;
+};
+/** A solid accent behind text: white or near-black text and a fill nudged to 4.5:1. */
+export declare function accentFill(accent: string): {
+  fill: string;
+  on: string;
+};
+export declare function slidePalette(
+  theme: ResolvedTheme,
+  mode?: "dark" | "light",
+): SlidePalette;
+export declare function scanBrand(
+  dir: string,
+  deps?: { readFile?: (file: string) => string },
+): BrandScan;
+export declare function collectBrandCandidates(
+  repos: Array<{ id: string; path?: string | null; privacy?: Privacy | null }>,
+  deps?: { readFile?: (file: string) => string },
+): Record<string, BrandScan>;
+export declare function cleanLogo(svg: string): string | null;
 
 export interface AuditFinding {
   check: "leak" | "parity" | "media" | "structure" | "offline";
@@ -612,10 +746,20 @@ export declare function render(options: {
   year?: string | number;
   template?: string;
   "media-manifest"?: string;
+  /** brand-candidates.json (default: next to the stats file), or the object itself as `brand`. */
+  "brand-candidates"?: string;
+  brand?: BrandCandidates;
   /** false (or "no-sound") leaves the deck without its sound button and score. */
   sound?: boolean;
   "no-sound"?: boolean;
-}): { html: string; slides: number; warnings: string[]; media: string[] };
+}): {
+  html: string;
+  slides: number;
+  warnings: string[];
+  media: string[];
+  /** Where the deck's theme came from. */
+  theme: "stories" | "scan" | "fallback";
+};
 export declare function parseHtmlSurfaces(html: string): HtmlSurfaces;
 /** The deck gate: number parity, media gate and leak scan. Reused by the video export. */
 export declare function auditDeck(input: {

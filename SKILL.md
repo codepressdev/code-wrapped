@@ -90,7 +90,7 @@ node "$W" media --run-dir ./wrapped-run --approve b2-1,b4-1
 
 Only approve after they have looked at the crisp image and said it shows nothing confidential (customer names, internal URLs, dashboards with real numbers). Work media is never used in a Public edition.
 
-If ffmpeg is missing, `media` says so and skips. The deck still renders with drawn visuals and still passes audit. Tell the person how to install it (`brew install ffmpeg`, `sudo apt install ffmpeg`, or `winget install ffmpeg`) if they want real screenshots.
+If ffmpeg is missing, `media` says so and skips. The deck still renders, with product mocks drawn in the theme's colours, and still passes audit. Tell the person how to install it (`brew install ffmpeg`, `sudo apt install ffmpeg`, or `winget install ffmpeg`) if they want real screenshots.
 
 ## 4. Write the stories
 
@@ -127,16 +127,28 @@ Write `stories.json` next to the edition:
     { "kind": "ytd" },
     { "kind": "streak" },
     { "kind": "receipt" }
-  ]
+  ],
+  "theme": {
+    "default": {
+      "surface": "#221A16",
+      "paper": "#FFF5E9",
+      "accents": ["#FF6B35", "#2EC4B6"],
+      "type": "rounded",
+      "corners": "round"
+    }
+  }
 }
 ```
+
+**Theme it from their brand.** Read `editions/<name>/brand-candidates.json` (colours, type style and, for full tracks only, a logo that `collect` found in their own repos) and choose a `theme` in the spirit of what they built. The rules are in "The theme" in `references/story-catalog.md`. Leave `theme` out to use the top candidates.
 
 Rules the renderer enforces:
 
 - **Numbers come only from `deck-stats.json`.** Put a number in copy as `{{path|format}}` (formats: `int`, `pct`, `x`, `hour`, `text`), e.g. `"{{builds.b1.pr_count}} pull requests, {{builds.b1.span_label|text}}."`. The big number is `"number": { "stat": "streak.days" }` (optional `format`, `prefix`, `suffix`, `offset`). Never type a number by hand.
 - Any slot you leave out gets sensible default copy, so `{ "kind": "weekday" }` is a complete slide.
-- `visual.type`: `frame` (browser or `"device": "phone"`), `scan` (frame with a check sweep and a PASS stamp), `clip`, `replay` (`style: "terminal"` or `"checks"`, up to 8 lines), `html` (inline SVG only, no scripts, links or external URLs), or leave it out for a drawn illustration.
-- Colors are optional 6-digit hex in `bg`, `ink`, `text_ink`.
+- `visual.type`: `frame` (browser or `"device": "phone"`), `scan` (frame with a check sweep and a PASS stamp), `clip`, `replay` (`style: "terminal"` or `"checks"`, up to 8 lines), `html` (inline SVG only, no scripts, links or external URLs), or leave it out for a product mock drawn in the theme's colours.
+- `caption` is the slide's one-line command or code comment (80 characters at most, numbers bound); `null` hides it.
+- Per-slide colours are optional 6-digit hex in `bg`, `ink`, `text_ink`; the theme covers the rest.
 
 ## 5. Render, look, audit
 
@@ -147,7 +159,7 @@ node "$W" audit --html ./wrapped-dist/index.html \
   --stats ./wrapped-run/editions/all/deck-stats.json
 ```
 
-`render` embeds everything (media as data URIs) into one offline `index.html` plus `favicon.svg`. Media from `media-manifest.json` next to the stats is picked up automatically.
+`render` embeds everything (media as data URIs) into one offline `index.html` plus `favicon.svg`. It reads `brand-candidates.json` next to the stats and the `theme` in `stories.json`, and prints a warning for any theme value it ignores. Media from `media-manifest.json` next to the stats is picked up automatically.
 
 **Look at every slide before calling it done.** Open the deck in a browser at a phone size (390×844) and a short window (382×580). Add `?slide=N` to the address to open slide N (counted from 0). Then run the critique loop in `references/story-catalog.md`: a fresh subagent reviews the screenshots and the copy, you fix what it finds, and you re-render.
 

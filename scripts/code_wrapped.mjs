@@ -47,6 +47,17 @@ import {
   DEFAULT_FPS,
   readSlides,
 } from "./video/schedule.mjs";
+import {
+  accentFill,
+  collectBrandCandidates,
+  contrastRatio,
+  FONT_STACKS,
+  LOGO_CAP,
+  luminance,
+  normalizeHex,
+  resolveTheme,
+  slidePalette,
+} from "./theme.mjs";
 
 export { buildCaption, slideText } from "./video/caption.mjs";
 export {
@@ -70,6 +81,22 @@ export {
   shortCutSlides,
   slideTimeAt,
 } from "./video/schedule.mjs";
+
+export {
+  accentFill,
+  collectBrandCandidates,
+  completeTheme,
+  contrastRatio,
+  FALLBACK_THEME,
+  FONT_STACKS,
+  normalizeHex,
+  resolveTheme,
+  scanBrand,
+  slidePalette,
+  themeFromCandidates,
+  typeStyleOf,
+  validateTheme,
+} from "./theme.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2109,7 +2136,83 @@ export function collect(options = {}, deps = {}) {
   raw.builds = clusterBuilds(raw, zone);
   ensureDir(options.out);
   writeJson(path.join(options.out, "raw_context.json"), raw);
+  // Brand tokens of each local clone the deck may describe; metrics-only
+  // repos are never opened. Local only: it names files and holds logos.
+  writeJson(path.join(options.out, "brand-candidates.json"), {
+    local_only: true,
+    repos: collectBrandCandidates(repoList, { readFile: deps.readBrandFile }),
+  });
   return raw;
+}
+
+/**
+ * The edition's view of the brand scan, keyed by deck-stats track id: colours
+ * and a type style for full and generalized tracks (a colour names nothing),
+ * token names and a logo only for full ones, nothing for metrics-only work.
+ */
+export function editionBrandCandidates(brand, edition, stats, scan) {
+  const tracks = {};
+  for (const t of stats.tracks) {
+    if (t.kind === "belt") continue;
+    const repoId = Object.keys(edition.repos).find(
+      (id) => edition.repos[id].label === t.label,
+    );
+    const info = repoId ? edition.repos[repoId] : null;
+    const found = repoId ? brand?.repos?.[repoId] : null;
+    if (!info || !found || info.privacy === "metrics-only") continue;
+    const full = info.privacy === "full";
+    let logo = null;
+    if (full && found.logo?.svg) {
+      const svg = cleanLogo(found.logo.svg);
+      if (
+        svg &&
+        !(scan && scan(svg, { where: "logo", colorSafe: true }).length)
+      )
+        logo = svg;
+    }
+    tracks[t.id] = {
+      privacy: info.privacy,
+      colors: found.colors.map((c) => ({
+        hex: c.hex,
+        source: c.source,
+        ...(full && c.name ? { name: c.name } : {}),
+      })),
+      type: found.type ?? null,
+      ...(logo ? { logo } : {}),
+    };
+  }
+  const main = stats.tracks.find((t) => t.kind !== "belt" && tracks[t.id]);
+  return {
+    schema_version: SCHEMA_VERSION,
+    kind: "code-wrapped-brand-candidates",
+    about:
+      "Brand colours and a type style found in each track's own code. Pick a theme in the spirit of their product and write it to stories.json as theme.",
+    main: main?.id ?? null,
+    tracks,
+  };
+}
+
+/** A logo SVG as the deck may inline it, or null: one <svg>, allow-listed tags, no prolog. */
+export function cleanLogo(svg) {
+  const text = String(svg ?? "")
+    .replace(/<\?xml[\s\S]*?\?>/g, "")
+    .replace(/<!DOCTYPE[^>]*>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .trim();
+  if (
+    !/^<svg\b[\s\S]*<\/svg>$/i.test(text) ||
+    Buffer.byteLength(text) > LOGO_CAP
+  )
+    return null;
+  if (/<image\b|<foreignobject\b|<a\b|<style\b|<script\b/i.test(text))
+    return null;
+  try {
+    validateVisualHtml(text);
+  } catch {
+    return null;
+  }
+  if (!/\bviewBox\s*=/i.test(text)) return null;
+  return text;
 }
 
 // -------------------------------------------------------------- build clusters
@@ -2807,6 +2910,27 @@ export function buildRedactionManifest(raw, edition) {
       addTerm(r.owner, "org of a hidden repo");
   }
   for (const t of raw.redact_terms ?? []) addTerm(t, "--redact-terms");
+  // A hidden repo's release tags (v2.4.0-rc1) are numbered on its slides, so
+  // a tag written into a deck is a leak; a tag this edition shows is allowed.
+  const hiddenRepoIds = new Set(hidden.map((r) => r.id));
+  const shownTags = new Set(
+    raw.releases
+      .filter((x) => !hiddenRepoIds.has(x.repo))
+      .map((x) => String(x.tag).toLowerCase()),
+  );
+  for (const rel of raw.releases ?? []) {
+    const tag = String(rel.tag ?? "").toLowerCase();
+    if (
+      hiddenRepoIds.has(rel.repo) &&
+      tag.length >= 5 &&
+      /\d/.test(tag) &&
+      (/[a-z]/.test(tag) || /\..*\./.test(tag)) &&
+      !/^\d{4}-\d{2}-\d{2}$/.test(tag) &&
+      !shownTags.has(tag) &&
+      !terms.has(tag)
+    )
+      terms.set(tag, "release tag of a hidden repo");
+  }
 
   // A term inside a name this edition shows on purpose cannot be enforced.
   const allowed = [
@@ -3036,6 +3160,12 @@ export function sanitize(options = {}) {
     }
     writeJson(path.join(dir, "deck-stats.json"), stats);
     writeJson(path.join(dir, "redaction_manifest.json"), manifest);
+    const brandPath = path.join(runDir, "brand-candidates.json");
+    const brand = fs.existsSync(brandPath) ? readJson(brandPath) : null;
+    writeJson(
+      path.join(dir, "brand-candidates.json"),
+      editionBrandCandidates(brand, edition, stats, scan),
+    );
     writeJson(path.join(dir, "edition_plan.json"), {
       local_only: true,
       slug: edition.slug,
@@ -3153,7 +3283,7 @@ function bindSpan(
   ctx,
   statPath,
   format = "int",
-  { offset = 0, cls = "" } = {},
+  { offset = 0, cls = "", count: countUp = true } = {},
 ) {
   if (!STAT_FORMATS.includes(format))
     throw new WrappedError(`Unknown number format "${format}" for ${statPath}`);
@@ -3167,7 +3297,7 @@ function bindSpan(
   const value = offset ? Number(base) + offset : base;
   const text = formatStat(value, format);
   const count =
-    COUNTABLE.has(format) && typeof base === "number"
+    countUp && COUNTABLE.has(format) && typeof base === "number"
       ? ` data-count="${Number(value)}"`
       : "";
   const off = offset ? ` data-offset="${offset}"` : "";
@@ -3292,73 +3422,207 @@ export function decodeEntities(s) {
   });
 }
 
-// ----------------------------------------------------------- drawn visuals
+// ----------------------------------------------------------- slide visuals
+//
+// Every visual is a developer artifact drawn in the slide's theme: colours
+// come from CSS custom properties (--a1…--a3, --pnl, --line, --ink, --mut),
+// so a track's own theme restyles them without new markup.
 
 const svgArt = (viewBox, inner, cls = "") =>
-  `<svg class="art ${cls}" viewBox="${viewBox}" preserveAspectRatio="${cls.includes("bottom") ? "xMidYMax" : cls.includes("full") ? "xMidYMid slice" : "xMidYMid"}${cls.includes("full") ? "" : " meet"}" aria-hidden="true">${inner}</svg>`;
-const OUT = "#1b1712";
+  `<svg class="art ${cls}" viewBox="${viewBox}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${inner}</svg>`;
 
-function seeded(seed) {
-  let s = (seed * 2654435761) >>> 0 || 1;
-  return () => {
-    s ^= s << 13;
-    s ^= s >>> 17;
-    s ^= s << 5;
-    return ((s >>> 0) % 10000) / 10000;
+/** "PR"/"PRs" or "commit"/"commits" for a count, by the deck's shipping unit. */
+function unitShort(stats, n) {
+  return stats.shipping_unit === "prs"
+    ? countNoun(n, "PR", "PRs")
+    : countNoun(n, "commit", "commits");
+}
+
+/** A build's name as this edition may show it: its title, or its track's alias. */
+function buildName(b) {
+  return b.title || b.label || `Something new in ${b.track}`;
+}
+
+/** shipped: a stack of merged-PR cards dropping in, then "+N more". */
+function shippedVisual(ctx) {
+  const s = ctx.stats;
+  const shown = s.builds.slice(0, 3);
+  const pill = s.shipping_unit === "prs" ? "Merged" : "Committed";
+  const cards = shown.map(
+    (b, i) =>
+      `<div class="pr an drop" style="--i:${i}"><b class="pill">${pill}</b><span class="pt">${escapeHtml(buildName(b))}</span><span class="pn">${bindSpan(ctx, `builds.${b.id}.pr_count`, "int")} ${unitShort(s, b.pr_count)}</span></div>`,
+  );
+  const rest = s.totals.shipped_builds - shown.length;
+  if (rest > 0)
+    cards.push(
+      `<div class="pr more an drop" style="--i:${shown.length}"><b class="pill">${pill}</b><span class="pt">+${bindSpan(ctx, "totals.shipped_builds", "int", { offset: -shown.length })} more</span></div>`,
+    );
+  return cards.length ? `<div class="prs">${cards.join("")}</div>` : "";
+}
+
+/** A dark browser window: traffic lights, an optional title, then its view. */
+function browserFrame(inner, extra = "", title = "") {
+  const t = title ? `<span class="url">${escapeHtml(title)}</span>` : "";
+  return `<div class="frame browser an rise"><div class="fbar"><i></i><i></i><i></i>${t}</div><div class="fview">${inner}${extra}</div></div>`;
+}
+
+const DEPLOYED = `<div class="toast an pop" style="--i:14">▲ Deployed</div>`;
+
+/** A build without showable media: a product mock in the slide's accents. Three moods, by index. */
+function buildDrawing(index) {
+  const v = index % 3;
+  if (v === 0) {
+    const bars = [38, 52, 44, 70, 58, 86, 74]
+      .map((h, i) => `<b class="an grow" style="--i:${i};--h:${h}%"></b>`)
+      .join("");
+    return `<div class="mock m0"><div class="side"><i></i><i></i><i></i><i></i></div><div class="chart">${bars}</div></div>`;
+  }
+  if (v === 1) {
+    const lines = [62, 44, 78, 36, 70, 52, 30]
+      .map(
+        (w, i) =>
+          `<i class="an rise" style="--i:${i};--w:${w}%;--c:var(--a${(i % 3) + 1})"></i>`,
+      )
+      .join("");
+    return `<div class="mock m1"><div class="code">${lines}</div><div class="prev"><i></i><i></i><b class="an pop" style="--i:8"></b></div></div>`;
+  }
+  const rows = [70, 54, 82, 46, 64]
+    .map(
+      (w, i) =>
+        `<div class="row"><b class="an pop" style="--i:${i * 2}">✓</b><i style="--w:${w}%"></i></div>`,
+    )
+    .join("");
+  return `<div class="mock m2">${rows}</div>`;
+}
+
+function replayVisual(ctx, v, extra = "") {
+  const lines = (v.lines ?? []).slice(0, 8).map((l) => String(l).slice(0, 46));
+  if (v.style === "checks") {
+    return `<div class="frame checks an rise"><div class="ttl">${escapeHtml(String(v.title ?? "").slice(0, 60))}</div>${lines
+      .map(
+        (l, i) =>
+          `<div class="ck" style="--i:${i}"><b class="dot"></b><span>${escapeHtml(l)}</span></div>`,
+      )
+      .join("")}${extra}</div>`;
+  }
+  return `<div class="frame term an rise"><div class="ttl"><b></b>${escapeHtml(String(v.title ?? "").slice(0, 60))}</div><div class="tbody">${lines
+    .map(
+      (l, i) =>
+        `<div class="ln" style="--n:${Math.max(1, [...l].length)};--i:${i}">${escapeHtml(l)}</div>`,
+    )
+    .join(
+      "",
+    )}<div class="caret" style="--i:${lines.length}"></div></div>${extra}</div>`;
+}
+
+/** build: the real screenshot, clip or replay in dark browser chrome, with a deploy toast. */
+function buildVisual(ctx, slide, index, build) {
+  const v = slide.visual ?? {};
+  const type = v.type ?? (v.html ? "html" : "drawing");
+  const title = build ? buildName(build) : "";
+  if (type === "html")
+    return `<div class="custom">${validateVisualHtml(v.html)}</div>`;
+  if (type === "replay") return replayVisual(ctx, v, DEPLOYED);
+  if (type === "frame" || type === "scan" || type === "clip") {
+    const tag = mediaTag(ctx, v.media, type === "scan" ? "" : "pan");
+    if (!tag) {
+      ctx.warnings.push(
+        `media "${v.media}" is not in media-manifest.json; drew a fallback for slide ${index + 1}`,
+      );
+      return browserFrame(buildDrawing(index), DEPLOYED, title);
+    }
+    const size = ctx.media.get(v.media)?.size;
+    if (v.device === "phone" && size && size.width > size.height) {
+      ctx.warnings.push(
+        `media "${v.media}" is landscape (${size.width}×${size.height}); slide ${index + 1} shows it in a browser frame, not a phone`,
+      );
+    } else if (v.device === "phone")
+      return `<div class="frame handset an rise"><div class="fview">${tag}${DEPLOYED}</div></div>`;
+    if (type === "scan")
+      return browserFrame(
+        tag,
+        `<div class="scanline an"></div><div class="stamp an">PASS</div>`,
+        title,
+      );
+    return browserFrame(tag, DEPLOYED, title);
+  }
+  return browserFrame(buildDrawing(index), DEPLOYED, title);
+}
+
+const COMMIT_TYPE_RE =
+  /^(feat|fix|perf|docs|chore|refactor|test|style|build|ci)(?:\([^)]*\))?!?:?\s+/i;
+
+/** One line of a commit-style log: a conventional type, then the words. */
+function logLine({ text, count }, i) {
+  const s = String(text);
+  const m = COMMIT_TYPE_RE.exec(s);
+  const type = m ? m[1].toLowerCase() : "feat";
+  const rest = m ? s.slice(m[0].length) : s;
+  const times = count > 1 ? ` <i class="dim">×${count}</i>` : "";
+  return `<div class="chip an rise" style="--i:${i}"><b>${type}</b> <span>${escapeHtml(clip(rest, 40))}</span>${times}</div>`;
+}
+
+/** One log line per distinct entry, in first-seen order; repeats become "×N" rather than a log that looks stuck. */
+function distinctLines(entries) {
+  const seen = new Map();
+  for (const e of entries) {
+    const text = String(e).trim();
+    if (!text) continue;
+    const key = text.toLowerCase();
+    const hit = seen.get(key);
+    if (hit) hit.count += 1;
+    else seen.set(key, { text, count: 1 });
+  }
+  return [...seen.values()];
+}
+
+/** more: a commit-style log of the remaining builds (or the chips written for them), after any media. */
+function moreVisual(ctx, slide) {
+  const ids = (slide.media ?? []).filter((id) => ctx.media.has(id)).slice(0, 4);
+  const missing = (slide.media ?? []).filter((id) => !ctx.media.has(id));
+  if (missing.length)
+    ctx.warnings.push(
+      `wall media not in media-manifest.json: ${missing.join(", ")}`,
+    );
+  const captions = slide.captions ?? [];
+  const lines = distinctLines(
+    slide.chips?.length
+      ? slide.chips
+      : ctx.stats.builds
+          .slice(ctx.buildCount, ctx.buildCount + 5)
+          .map(buildName),
+  ).slice(0, 6);
+  const log = `<div class="pnl log chips">${lines.map(logLine).join("")}<div class="chip dim">…and the small stuff</div></div>`;
+  if (!ids.length) return { vis: log, after: "" };
+  const cards = ids
+    .map(
+      (id, i) =>
+        `<figure class="card" style="--k:${i}"><div class="fbar"><i></i><i></i><i></i></div>${mediaTag(ctx, id)}${captions[i] ? `<figcaption>${escapeHtml(String(captions[i]).slice(0, 28))}</figcaption>` : ""}</figure>`,
+    )
+    .join("");
+  return {
+    vis: `<div class="wall n${ids.length}">${cards}</div>`,
+    after: lines.length ? log : "",
   };
 }
 
-/** Wrapping paper: code motifs on a tile, two ribbons. Drawn behind the tag. */
-function giftwrapDeco() {
-  const tile = `
-    <g transform="translate(14 22) rotate(-14)"><text font-family="ui-monospace,Menlo,Consolas,monospace" font-weight="800" font-size="30" fill="#f6b04a">{ }</text></g>
-    <g transform="translate(70 30) rotate(10)" fill="none" stroke="#7fd0ff" stroke-width="5" stroke-linecap="round"><path d="M0 0v26M0 26c0-10 18-8 18-22"/><circle cx="0" cy="-4" r="5" fill="#1f5130"/><circle cx="18" cy="-6" r="5" fill="#1f5130"/><circle cx="0" cy="31" r="5" fill="#1f5130"/></g>
-    <g transform="translate(20 84)"><circle r="13" fill="#fffaf0" stroke="${OUT}" stroke-width="2.5"/><path d="M-6 0l4 5 9-10" fill="none" stroke="${OUT}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></g>
-    <g transform="translate(62 82) rotate(8)"><text font-family="ui-monospace,Menlo,Consolas,monospace" font-weight="800" font-size="26" fill="#d4f53c">&gt;_</text></g>
-    <g transform="translate(104 66) rotate(32)"><path d="M0-16c8 5 9 16 6 24h-12c-3-8-2-19 6-24z" fill="#fffaf0" stroke="${OUT}" stroke-width="2"/><circle cy="-3" r="3" fill="#7fd0ff" stroke="${OUT}" stroke-width="1.5"/><path d="M-6 8l-5 6h7zM6 8l5 6h-7z" fill="#ff5a36" stroke="${OUT}" stroke-width="1.5"/><path d="M-2 10h4l-2 7z" fill="#f6b04a"/></g>`;
-  return `<div class="deco">${svgArt(
-    "0 0 400 712",
-    `<defs><pattern id="wrap-tile" width="124" height="118" patternUnits="userSpaceOnUse" patternTransform="rotate(-8)">${tile}</pattern></defs>
-     <rect width="400" height="712" fill="#1f5130"/>
-     <g class="an drift"><rect x="-140" y="-140" width="680" height="1000" fill="url(#wrap-tile)"/></g>
-     <rect x="176" y="0" width="48" height="712" fill="#ff5a36"/><rect x="186" y="0" width="7" height="712" fill="#ff8a6b"/>
-     <rect x="0" y="430" width="400" height="44" fill="#ff5a36"/><rect x="0" y="438" width="400" height="6" fill="#ff8a6b"/>`,
-    "full",
-  )}</div>`;
-}
-
-function parcelsArt(n) {
-  const k = Math.max(1, Math.min(n, 15));
-  let rows = 1;
-  while ((rows * (rows + 1)) / 2 < k) rows += 1;
-  const W = 60;
-  const H = 46;
-  const width = rows * W + 24;
-  const height = rows * H + 30;
-  let placed = 0;
-  let boxes = "";
-  for (let r = 0; r < rows && placed < k; r += 1) {
-    const inRow = Math.min(rows - r, k - placed);
-    const x0 = 12 + (width - 24 - inRow * W) / 2;
-    for (let c = 0; c < inRow; c += 1) {
-      const x = x0 + c * W + 2;
-      const y = height - 22 - (r + 1) * H;
-      const tilt = ((placed * 37) % 5) - 2;
-      boxes += `<g transform="translate(${x} ${y}) rotate(${tilt * 0.8} 28 22)"><g class="an drop" style="--i:${placed}">
-        <rect width="56" height="43" rx="3" fill="#d9a46c" stroke="${OUT}" stroke-width="2.2"/>
-        <path d="M2 2h52v9H2z" fill="#c48a51"/><rect x="38" y="2" width="9" height="40" fill="#ecd3a6"/>
-        <rect x="8" y="19" width="22" height="14" rx="2" fill="#fffaf0" stroke="${OUT}" stroke-width="1.6"/>
-        <path d="M12 24h13M12 28h9" stroke="${OUT}" stroke-width="1.6" stroke-linecap="round"/></g></g>`;
-      placed += 1;
-    }
+function beforeAfterVisual(ctx, slide) {
+  const [a, b] = slide.media ?? [];
+  const before = mediaTag(ctx, a);
+  const after = mediaTag(ctx, b, "after");
+  if (!before || !after) {
+    ctx.warnings.push(
+      "before-after needs two media ids from media-manifest.json; drew a fallback",
+    );
+    return browserFrame(buildDrawing(1));
   }
-  return svgArt(
-    `0 0 ${width} ${height}`,
-    `${boxes}<rect x="4" y="${height - 20}" width="${width - 8}" height="5" rx="2.5" fill="${OUT}"/>`,
+  return browserFrame(
+    `${before}${after}<div class="wipe an"></div><span class="tagl">before</span><span class="tagr">after</span>`,
   );
 }
 
-function yearBarsArt(ctx, ink) {
+/** ytd: one bar per year through the same date, this year lit. */
+function ytdVisual(ctx) {
   const byYear = ctx.stats.ytd.by_year;
   const years = Object.keys(byYear).sort();
   // Years before the data starts: an empty dashed slot, never a zero bar.
@@ -3367,388 +3631,344 @@ function yearBarsArt(ctx, ink) {
     .filter((y) => !(y in byYear))
     .sort();
   const max = Math.max(1, ...years.map((y) => byYear[y]));
-  const W = 70;
-  const width = (missing.length + years.length) * W + 20;
-  const H = 240;
   const gaps = missing
-    .map((y, i) => {
-      const x = 10 + i * W + 8;
-      const mid = x + (W - 16) / 2;
-      return `<rect x="${x}" y="${H - 26 - 54}" width="${W - 16}" height="54" rx="7" fill="none" stroke="${ink}" stroke-width="2" stroke-dasharray="5 4" opacity="0.4"/>
-        <text x="${mid}" y="${H - 26 - 31}" text-anchor="middle" font-size="11" font-weight="700" fill="${ink}" opacity="0.6">not</text>
-        <text x="${mid}" y="${H - 26 - 17}" text-anchor="middle" font-size="11" font-weight="700" fill="${ink}" opacity="0.6">collected</text>
-        <text x="${mid}" y="${H - 6}" text-anchor="middle" font-size="14" font-weight="700" fill="${ink}" opacity="0.4">’${y.slice(2)}</text>`;
-    })
+    .map(
+      (y, i) =>
+        `<div class="yc gap"><b class="an rise" style="--i:${i};--h:40%"><span>not</span><span>collected</span></b><span class="yl">’${y.slice(2)}</span></div>`,
+    )
     .join("");
-  const bars = years
+  const cols = years
     .map((y, j) => {
       const i = missing.length + j;
       const cur = Number(y) === ctx.stats.year;
-      const h = Math.max(4, (byYear[y] / max) * (H - 60));
-      const x = 10 + i * W + 8;
-      const label = bindSpan(ctx, `ytd.by_year.${y}`, "int")
-        .replace(/^<span/, "<tspan")
-        .replace(/<\/span>$/, "</tspan>");
-      return `<g class="an grow" style="--i:${i}"><rect x="${x}" y="${H - 26 - h}" width="${W - 16}" height="${h}" rx="7" fill="${ink}" opacity="${cur ? 1 : 0.28}"/></g>
-        <text class="an rise" style="--i:${i + 3}" x="${x + (W - 16) / 2}" y="${H - 32 - h}" text-anchor="middle" font-size="15" font-weight="800" fill="${ink}" opacity="${cur ? 1 : 0.7}">${label}</text>
-        <text x="${x + (W - 16) / 2}" y="${H - 6}" text-anchor="middle" font-size="14" font-weight="${cur ? 900 : 700}" fill="${ink}" opacity="${cur ? 1 : 0.6}">’${y.slice(2)}</text>`;
+      const h = Math.max(4, Math.round((byYear[y] / max) * 100));
+      return `<div class="yc${cur ? " cur" : ""}"><span class="yv">${bindSpan(ctx, `ytd.by_year.${y}`, "int")}</span><b class="an grow" style="--i:${i};--h:${h}%"></b><span class="yl">’${y.slice(2)}</span></div>`;
     })
     .join("");
-  return svgArt(`0 0 ${width} ${H}`, gaps + bars, "bottom");
+  return `<div class="pnl yrs">${gaps}${cols}</div>`;
 }
 
-function tagsArt(stats) {
-  const byMonth = stats.releases.by_month;
-  const labels = stats.releases.labels ?? [];
-  const maxCol = Math.max(1, ...byMonth);
-  const shown = Math.min(maxCol, 7);
-  const width = 360;
-  const colW = 28;
-  const tagH = 15;
-  const garland = (x) =>
-    30 + 26 * Math.sin((Math.PI * (x - 12)) / (width - 24));
-  const colors = ["#ff5a36", "#1d9a6c", "#3b2d8f", "#fffaf0"];
-  let out = `<path d="M6 26 Q ${width / 2} 86 ${width - 6} 26" fill="none" stroke="${OUT}" stroke-width="3" stroke-linecap="round"/>`;
-  let n = 0;
-  for (let m = 0; m < 12; m += 1) {
-    const x = 18 + m * colW + 6;
-    const monthLabels = labels.filter((l) => l.month === m).map((l) => l.tag);
-    const count = Math.min(byMonth[m], shown);
-    for (let i = 0; i < count; i += 1) {
-      const y = garland(x) + 10 + i * (tagH + 6);
-      const fill = colors[(m + i) % colors.length];
-      const text = monthLabels[i] ? escapeHtml(monthLabels[i].slice(0, 7)) : "";
-      const textFill = fill === "#fffaf0" ? OUT : "#fffaf0";
-      out += `<g transform="translate(${x} ${y})"><g class="an swing" style="--i:${n}">
-        <line x1="0" y1="-8" x2="0" y2="0" stroke="${OUT}" stroke-width="1.4"/>
-        <path d="M-11 0h22v${tagH}h-22z" fill="${fill}" stroke="${OUT}" stroke-width="1.6"/>
-        <circle cx="0" cy="3.4" r="1.6" fill="${OUT}"/>
-        ${text ? `<text x="0" y="${tagH - 2.6}" text-anchor="middle" font-size="5.4" font-weight="800" font-family="ui-monospace,Menlo,Consolas,monospace" fill="${textFill}">${text}</text>` : ""}</g></g>`;
-      n += 1;
-    }
-  }
-  const height = 30 + 26 + 10 + shown * (tagH + 6) + 12;
-  return svgArt(`0 0 ${width} ${height}`, out);
+/**
+ * releases: tags on a gradient branch, the latest lit. Tags are named only
+ * when every repo in the edition is full and every release has its label;
+ * otherwise they are numbered.
+ */
+function releasesVisual(ctx) {
+  const s = ctx.stats;
+  const r = s.releases;
+  const total = s.totals.releases;
+  const named =
+    (s.edition?.privacy_modes ?? []).every((m) => m === "full") &&
+    (r.labels ?? []).length === total;
+  const list = [];
+  if (named)
+    for (const l of r.labels) list.push({ name: l.tag, month: l.month });
+  else
+    r.by_month.forEach((count, month) => {
+      for (let k = 0; k < count; k += 1)
+        list.push({ name: `release ${list.length + 1}`, month });
+    });
+  const shown = list.slice(-5);
+  const rows = shown.map((t, k) => {
+    const last = k === shown.length - 1;
+    return `<div class="tg an rise${last ? " on" : ""}" style="--i:${k + 1}"><i></i><b>${escapeHtml(clip(String(t.name), 18))}</b><span>${MONTH_NAMES[t.month]?.slice(0, 3) ?? ""}${last ? " · latest" : ""}</span></div>`;
+  });
+  if (list.length > shown.length)
+    rows.unshift(
+      `<div class="tg dim"><i></i><span>⋮ earlier tags</span></div>`,
+    );
+  if (!rows.length)
+    rows.push(`<div class="tg dim"><i></i><span>no tags yet</span></div>`);
+  return `<div class="pnl rel">${rows.join("")}</div>`;
 }
 
-function calendarArt(stats, ink) {
-  const daily = stats.calendar.daily;
-  const Y = stats.year;
-  const s = stats.streak.start
-    ? dayOfYear(
-        Y,
-        Number(stats.streak.start.slice(5, 7)),
-        Number(stats.streak.start.slice(8, 10)),
-      )
-    : -1;
-  const e = stats.streak.end
-    ? dayOfYear(
-        Y,
-        Number(stats.streak.end.slice(5, 7)),
-        Number(stats.streak.end.slice(8, 10)),
-      )
-    : -2;
+/**
+ * streak: a contribution graph (Monday rows) of the half year around the
+ * longest run, which glows; the whole year when it is short.
+ */
+function streakVisual(ctx) {
+  const s = ctx.stats;
+  const daily = s.calendar.daily;
+  const Y = s.year;
+  const offset = (new Date(Date.UTC(Y, 0, 1)).getUTCDay() + 6) % 7;
+  const doyOf = (d) =>
+    d ? dayOfYear(Y, Number(d.slice(5, 7)), Number(d.slice(8, 10))) : -1;
+  const lit = s.streak.days > 1;
+  const from = lit ? doyOf(s.streak.start) : -1;
+  const to = lit ? doyOf(s.streak.end) : -2;
   const max = Math.max(1, ...daily);
-  const C = 9;
+  const step = 13;
+  const colOf = (doy) => Math.floor((doy + offset) / 7);
+  const cols = colOf(daily.length - 1) + 1;
+  const span = Math.min(cols, 26);
+  let lastActive = daily.length - 1;
+  while (lastActive > 0 && !daily[lastActive]) lastActive -= 1;
+  const anchor = lit ? colOf(to) + 3 : colOf(lastActive) + 1;
+  const first = Math.max(0, Math.min(cols - span, anchor - span + 1));
   let cells = "";
-  let rings = "";
-  for (let m = 0; m < 12; m += 1) {
-    const y = 4 + m * (C + 4);
-    cells += `<text x="0" y="${y + C - 1}" font-size="8" font-weight="800" fill="${ink}" opacity=".7">${"JFMAMJJASOND"[m]}</text>`;
-    const days = new Date(Date.UTC(Y, m + 1, 0)).getUTCDate();
-    let runStart = null;
-    for (let d = 1; d <= days; d += 1) {
-      const doy = dayOfYear(Y, m + 1, d);
-      const x = 14 + (d - 1) * (C + 2);
-      const v = daily[doy] ?? 0;
-      const lit = doy >= s && doy <= e;
-      const op = v
-        ? 0.35 + 0.65 * Math.min(1, v / Math.max(2, max * 0.6))
-        : 0.13;
-      cells += `<rect class="${lit ? "an lit" : ""}" style="--i:${d}" x="${x}" y="${y}" width="${C}" height="${C}" rx="2" fill="${ink}" opacity="${lit ? 1 : op.toFixed(2)}"/>`;
-      if (lit && runStart === null) runStart = x;
-      const endsHere = lit && (doy === e || d === days);
-      if (endsHere) {
-        rings += `<rect class="an pop" style="--i:12" x="${runStart - 2.5}" y="${y - 2.5}" width="${x - runStart + C + 5}" height="${C + 5}" rx="4" fill="none" stroke="${ink}" stroke-width="2"/>`;
-        runStart = null;
-      }
+  let run = "";
+  let firstDoy = null;
+  let lastDoy = 0;
+  daily.forEach((v, doy) => {
+    const col = colOf(doy) - first;
+    if (col < 0 || col >= span) return;
+    if (firstDoy === null) firstDoy = doy;
+    lastDoy = doy;
+    const x = col * step;
+    const y = ((doy + offset) % 7) * step;
+    const rect = `<rect x="${x}" y="${y}" width="10" height="10" rx="2"`;
+    if (doy >= from && doy <= to) run += `${rect}/>`;
+    else {
+      const level = v ? 1 + Math.min(3, Math.floor((v / max) * 3.999)) : 0;
+      cells += `${rect} class="c${level}"/>`;
     }
-  }
-  return svgArt(`0 0 ${14 + 31 * (C + 2)} ${4 + 12 * (C + 4)}`, cells + rings);
+  });
+  const month = (doy) =>
+    MONTH_NAMES[Number(dateFromDoy(Y, doy).slice(5, 7)) - 1].slice(0, 3);
+  const graph = svgArt(
+    `0 0 ${span * step - 3} ${7 * step - 3}`,
+    `${cells}<g class="run">${run}</g>`,
+  );
+  return `<div class="pnl graph an rise">${graph}<div class="gl"><span>${month(firstDoy ?? 0)}</span>${lit ? "<span><i></i>streak</span>" : ""}<span>${month(lastDoy)}</span></div></div>`;
 }
 
-function weekdayBars(ctx) {
+/** weekday: a monospace histogram, one gradient bar per day. */
+function weekdayVisual(ctx) {
   const w = ctx.stats.weekday;
   const max = Math.max(1, ...w.shares_pct);
-  return `<div class="wk">${WEEKDAY_NAMES.map((name, i) => {
+  return `<div class="pnl hist">${WEEKDAY_NAMES.map((name, i) => {
     const top = i === w.top_index;
-    return `<div class="wk-r an rise${top ? " top" : ""}" style="--i:${i};--w:${Math.max(18, Math.round((w.shares_pct[i] / max) * 100))}%"><span>${name.slice(0, 3)}</span>${bindSpan(ctx, `weekday.shares_pct.${i}`, "pct")}</div>`;
+    return `<div class="hr an rise${top ? " top" : ""}" style="--i:${i};--w:${Math.max(3, Math.round((w.shares_pct[i] / max) * 100))}%"><span>${name.slice(0, 3)}</span><b><i></i></b>${bindSpan(ctx, `weekday.shares_pct.${i}`, "pct")}</div>`;
   }).join("")}</div>`;
 }
 
-function skylineArt(stats) {
-  const by = stats.biggest_week.by_day;
+/** week: the busiest week day by day, the top day glowing. */
+function weekVisual(ctx) {
+  const s = ctx.stats;
+  const by = s.biggest_week.by_day;
   const max = Math.max(1, ...by);
-  const per = Math.max(1, Math.ceil(max / 13));
   const top = by.indexOf(max);
-  const W = 40;
-  const gap = 8;
-  const width = 7 * (W + gap) + 16;
-  const floorH = 15;
-  const height = 13 * floorH + 70;
-  let out = `<g class="an twinkle"><path d="M${width - 46} 30a17 17 0 1 0 15 25a13 13 0 1 1 -15 -25z" fill="#ffd36b"/></g>`;
-  by.forEach((count, d) => {
-    const floors = Math.max(1, Math.ceil(count / per));
-    const h = floors * floorH + 10;
-    const x = 8 + d * (W + gap);
-    const y = height - 26 - h;
-    const hot = d === top;
-    let win = "";
-    for (let f = 0; f < floors; f += 1) {
-      const lit = f < Math.ceil(count / per);
-      for (const wx of [8, 23]) {
-        win += `<rect class="${lit ? "an lamp" : ""}" style="--i:${f + d}" x="${x + wx}" y="${height - 26 - 12 - f * floorH}" width="9" height="8" rx="1.5" fill="${lit ? "#ffd36b" : "#3a2a48"}"/>`;
-      }
-    }
-    out += `<g class="an grow" style="--i:${d}"><rect x="${x}" y="${y}" width="${W}" height="${h}" rx="3" fill="${hot ? "#ffa565" : "#5a3a6e"}" stroke="#140a1c" stroke-width="2"/></g>${win}`;
-    if (hot)
-      out += `<g class="an pop" style="--i:9"><line x1="${x + W / 2}" y1="${y}" x2="${x + W / 2}" y2="${y - 22}" stroke="#fffaf0" stroke-width="2"/><path d="M${x + W / 2} ${y - 22}h14l-4 5 4 5h-14z" fill="#d4f53c"/></g>`;
-    out += `<text x="${x + W / 2}" y="${height - 6}" text-anchor="middle" font-size="12" font-weight="${hot ? 900 : 700}" fill="#fffaf0" opacity="${hot ? 1 : 0.65}">${"MTWTFSS"[d]}</text>`;
-  });
-  out += `<rect x="2" y="${height - 25}" width="${width - 4}" height="2.5" fill="#fffaf0" opacity=".5"/>`;
-  return svgArt(`0 0 ${width} ${height}`, out, "bottom");
-}
-
-function cakeArt(ctx) {
-  const list = ctx.stats.languages.list;
-  const colors = [
-    "#3a78d4",
-    "#ffd24a",
-    "#ff7a59",
-    "#1d9a6c",
-    "#a678f0",
-    "#c7c0b4",
-  ];
-  const total = 210;
-  const big = list
-    .map((l, i) => ({ ...l, i }))
-    .filter((l) => l.share_pct >= 8)
-    .slice(0, 3);
-  const small = list
-    .map((l, i) => ({ ...l, i }))
-    // A language that rounds to 0% would read as an error in the legend.
-    .filter((l) => !big.some((b) => b.i === l.i) && l.share_pct >= 0.5);
-  const sumBig = big.reduce((a, b) => a + b.share_pct, 0) || 1;
-  let y = 70 + total;
-  let layers = "";
-  big.forEach((l, k) => {
-    const h = Math.round(Math.max(30, (l.share_pct / sumBig) * total));
-    y -= h;
-    const label = `${escapeHtml(l.name)} ${bindSpan(
-      ctx,
-      `languages.list.${l.i}.share_pct`,
-      "pct",
-    )
-      .replace(/^<span/, "<tspan")
-      .replace(/<\/span>$/, "</tspan>")}`;
-    const dark =
-      colors[l.i % colors.length] === "#ffd24a" ||
-      colors[l.i % colors.length] === "#c7c0b4";
-    layers += `<g class="an rise" style="--i:${big.length - k}"><rect x="60" y="${y}" width="240" height="${h}" fill="${colors[l.i % colors.length]}" stroke="${OUT}" stroke-width="2.5"/>
-      <text x="76" y="${y + Math.min(h / 2 + 7, 26)}" font-size="17" font-weight="800" fill="${dark ? OUT : "#fffaf0"}">${label}</text></g>`;
-  });
-  const topY = y;
-  const legend = small
-    .slice(0, 4)
+  const cols = by
     .map(
-      (l, k) =>
-        `<g class="an rise" style="--i:${6 + k}"><rect x="232" y="${8 + k * 16}" width="10" height="10" rx="2" fill="${colors[l.i % colors.length]}" stroke="${OUT}" stroke-width="1.4"/><text x="247" y="${17 + k * 16}" font-size="11" font-weight="800" fill="${OUT}">${escapeHtml(l.name)} ${bindSpan(
-          ctx,
-          `languages.list.${l.i}.share_pct`,
-          "pct",
-        )
-          .replace(/^<span/, "<tspan")
-          .replace(/<\/span>$/, "</tspan>")}</text></g>`,
+      (n, d) =>
+        `<div class="wc${d === top ? " hot" : ""}"><b class="an grow" style="--i:${d};--h:${Math.max(3, Math.round((n / max) * 100))}%"></b><span>${"MTWTFSS"[d]}</span></div>`,
     )
     .join("");
-  const frosting = `<path d="M58 ${topY + 2} q 15 -14 30 0 t 30 0 t 30 0 t 30 0 t 30 0 t 30 0 t 30 0 t 30 0 v -8 h -244 z" fill="#fffaf0" stroke="${OUT}" stroke-width="2.5"/>`;
-  const candle = `<g class="an pop" style="--i:8"><rect x="172" y="${topY - 46}" width="14" height="40" rx="3" fill="#ff5a36" stroke="${OUT}" stroke-width="2"/><g class="an flicker"><path d="M179 ${topY - 68}c8 9 7 17 0 20c-7-3-8-11 0-20z" fill="#ffd24a" stroke="${OUT}" stroke-width="1.6"/></g></g>`;
-  return svgArt(
-    `0 0 360 ${70 + total + 24}`,
-    `${legend}${layers}${frosting}${candle}<rect x="40" y="${70 + total}" width="280" height="10" rx="5" fill="${OUT}"/>`,
-  );
+  return `<div class="pnl wkc"><div class="cols">${cols}</div><div class="ft">✓ ${bindSpan(ctx, "biggest_week.count", "int")} ${s.shipping_unit === "prs" ? "merged" : "committed"}</div></div>`;
 }
 
-function clockArt(stats, ink) {
-  const counts = stats.hours.counts;
+/** Each language's own colour (GitHub's palette where it has one). */
+const LANGUAGE_COLORS = {
+  TypeScript: "#3178c6",
+  JavaScript: "#f1e05a",
+  Python: "#3572a5",
+  Ruby: "#701516",
+  Go: "#00add8",
+  Rust: "#dea584",
+  Java: "#b07219",
+  Kotlin: "#a97bff",
+  Swift: "#f05138",
+  "Objective-C": "#438eff",
+  C: "#555555",
+  "C++": "#f34b7d",
+  "C#": "#178600",
+  "F#": "#b845fc",
+  PHP: "#4f5d95",
+  Scala: "#c22d40",
+  Elixir: "#6e4a7e",
+  Erlang: "#b83998",
+  Clojure: "#db5855",
+  Dart: "#00b4ab",
+  Lua: "#000080",
+  R: "#198ce7",
+  Julia: "#a270ba",
+  Haskell: "#5e5086",
+  OCaml: "#ef7a08",
+  Zig: "#ec915c",
+  Nim: "#ffc200",
+  Shell: "#4eaa25",
+  PowerShell: "#012456",
+  CSS: "#563d7c",
+  HTML: "#e34c26",
+  Vue: "#41b883",
+  Svelte: "#ff3e00",
+  SQL: "#e38c00",
+  Markdown: "#083fa1",
+  HCL: "#844fba",
+  Solidity: "#aa6746",
+  Dockerfile: "#384d54",
+  Other: "#9aa0a6",
+};
+
+/** The file a language's editor tab shows. */
+function tabFile(language) {
+  if (language === "Dockerfile") return "Dockerfile";
+  const ext = Object.keys(LANGUAGE_BY_EXT).find(
+    (e) => LANGUAGE_BY_EXT[e] === language,
+  );
+  return ext ? `main.${ext}` : null;
+}
+
+/** languages: editor tabs file.<ext>, then a bar in each language's colour. */
+function languagesVisual(ctx) {
+  const list = ctx.stats.languages.list
+    .map((l, i) => ({ ...l, i }))
+    // A language that rounds to 0% would read as an error in the legend.
+    .filter((l) => l.share_pct >= 0.5);
+  const color = (l) =>
+    LANGUAGE_COLORS[l.name] ?? ["var(--a1)", "var(--a2)", "var(--a3)"][l.i % 3];
+  const tabs = list
+    .map((l) => tabFile(l.name))
+    .filter(Boolean)
+    .slice(0, 3)
+    .map(
+      (f, k) =>
+        `<span class="tab${k === 0 ? " on" : ""}">${escapeHtml(f)}</span>`,
+    )
+    .join("");
+  const bar = list
+    .map(
+      (l, k) =>
+        `<i class="an growx" style="--i:${k};--w:${l.share_pct};background:${color(l)}"></i>`,
+    )
+    .join("");
+  const legend = list
+    .slice(0, 10)
+    .map(
+      (l) =>
+        `<span class="lg"><i style="background:${color(l)}"></i>${escapeHtml(l.name)} ${bindSpan(ctx, `languages.list.${l.i}.share_pct`, "pct")}</span>`,
+    )
+    .join("");
+  return `<div class="pnl langs an rise"><div class="tabs">${tabs}</div><div class="lb">${bar}</div><div class="lgs">${legend}</div></div>`;
+}
+
+/** hour: a 24-hour histogram, and the person's cron line. */
+function hourVisual(ctx) {
+  const s = ctx.stats;
+  const counts = s.hours.counts;
   const max = Math.max(1, ...counts);
-  const cx = 160;
-  const cy = 160;
-  let out = `<circle cx="${cx}" cy="${cy}" r="44" fill="none" stroke="${ink}" stroke-opacity=".25" stroke-width="2"/>`;
-  counts.forEach((n, h) => {
-    const a = ((h * 15 - 90) * Math.PI) / 180;
-    const r0 = 54;
-    const r1 = r0 + 8 + (n / max) * 92;
-    const peak = h === stats.hours.peak_hour;
-    out += `<line class="an draw" style="--i:${h}" pathLength="1" stroke-dasharray="1" x1="${(cx + r0 * Math.cos(a)).toFixed(1)}" y1="${(cy + r0 * Math.sin(a)).toFixed(1)}" x2="${(cx + r1 * Math.cos(a)).toFixed(1)}" y2="${(cy + r1 * Math.sin(a)).toFixed(1)}" stroke="${ink}" stroke-opacity="${peak ? 1 : 0.42}" stroke-width="${peak ? 11 : 8}" stroke-linecap="round"/>`;
-  });
-  for (const [h, t] of [
-    [0, "12a"],
-    [6, "6a"],
-    [12, "12p"],
-    [18, "6p"],
-  ]) {
-    const a = ((h * 15 - 90) * Math.PI) / 180;
-    out += `<text x="${(cx + 30 * Math.cos(a)).toFixed(1)}" y="${(cy + 30 * Math.sin(a) + 4).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="800" fill="${ink}" opacity=".75">${t}</text>`;
-  }
-  out += `<path d="M${cx - 6} ${cy - 8}a9 9 0 1 0 10 13a7 7 0 1 1 -10 -13z" fill="${ink}"/>`;
-  return svgArt("0 0 320 320", out);
+  const peak = s.hours.peak_hour;
+  const bars = counts
+    .map(
+      (n, h) =>
+        `<b class="an grow${h === peak ? " pk" : ""}" style="--i:${h};--h:${Math.max(3, Math.round((n / max) * 100))}%"></b>`,
+    )
+    .join("");
+  const day = String(s.weekday.top_name ?? "")
+    .slice(0, 3)
+    .toUpperCase();
+  return `<div class="pnl hrs an rise"><div class="bars24">${bars}</div><div class="ax"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div><div class="cron">your cron: <b>0 ${bindSpan(ctx, "hours.peak_hour", "int", { count: false })} * * ${escapeHtml(day || "*")}</b></div></div>`;
 }
 
-function iconArrayArt(stats, ink) {
-  const N = 50;
-  const bots = Math.round((stats.agents.share_pct / 100) * N);
-  let out = "";
-  for (let i = 0; i < N; i += 1) {
-    const x = (i % 10) * 34 + 17;
-    const y = Math.floor(i / 10) * 40 + 22;
-    const bot = i >= N - bots;
-    const inner = bot
-      ? `<line x1="0" y1="-15" x2="0" y2="-10" stroke="${OUT}" stroke-width="2"/><circle cx="0" cy="-16" r="2.4" fill="#ff5a36"/><rect x="-11" y="-10" width="22" height="18" rx="5" fill="${OUT}"/><circle cx="-4.5" cy="-1.5" r="2.6" fill="#7fd0ff"/><circle cx="4.5" cy="-1.5" r="2.6" fill="#7fd0ff"/><rect x="-8" y="10" width="16" height="6" rx="2" fill="${OUT}"/>`
-      : `<circle cx="0" cy="-6" r="6.5" fill="none" stroke="${ink}" stroke-width="2.4"/><path d="M-11 15c0-9 5-12 11-12s11 3 11 12z" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linejoin="round"/>`;
-    out += `<g transform="translate(${x} ${y})"><g class="an pop" style="--i:${i}">${inner}</g></g>`;
-  }
-  return svgArt("0 0 340 210", out);
+/** agents: Co-authored-by trailers for each agent, and the split. */
+function agentsVisual(ctx) {
+  const names = (ctx.stats.agents.names ?? []).slice(0, 3);
+  const trailers = (names.length ? names : ["an agent"])
+    .map(
+      (n, k) =>
+        `<div class="tl an rise" style="--i:${k + 1}"><span class="k">Co-authored-by:</span> ${escapeHtml(n)}</div>`,
+    )
+    .join("");
+  return `<div class="pnl agents"><div class="tl dim">git log --format=%(trailers)</div>${trailers}<div class="split"><i class="an growx" style="--w:${Math.round(ctx.stats.agents.share_pct)}"></i></div><div class="sl"><span>with an agent ${bindSpan(ctx, "agents.share_pct", "pct")}</span><span>solo</span></div></div>`;
 }
 
-function orbitsArt(ctx) {
+/** codebases: a `tree` listing with a share meter per codebase; metrics-only work is "unnamed". */
+function codebasesVisual(ctx) {
   const tracks = ctx.stats.tracks;
-  const named = tracks.filter((t) => t.kind !== "belt").slice(0, 5);
   const belt = tracks.find((t) => t.kind === "belt");
-  const cx = 170;
-  const cy = 150;
-  const gap = 30;
-  const flat = 0.5;
-  const colors = ["#7fd0ff", "#d4f53c", "#ff8fb1", "#ffa565", "#a678f0"];
-  // Labels sit on a dark halo so a ring passing behind them never cuts the text.
-  const halo = `stroke="${OUT}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"`;
-  let out = "";
-  const rings = named.length + (belt ? 1 : 0);
-  const maxRx = 52 + Math.max(0, rings - 1) * gap;
-  // The drawing is cropped to what it covers: rings plus each label's width.
-  let minX = cx - maxRx - 6;
-  let maxX = cx + maxRx + 6;
-  for (let i = 0; i < rings; i += 1) {
-    const rx = 52 + i * gap;
-    out += `<ellipse class="an orbit" cx="${cx}" cy="${cy}" rx="${rx}" ry="${rx * flat}" fill="none" stroke="#fffaf0" stroke-opacity=".28" stroke-width="1.5" stroke-dasharray="4 6"/>`;
-  }
-  out += `<circle cx="${cx}" cy="${cy}" r="24" fill="#d4f53c" stroke="${OUT}" stroke-width="2"/><text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="11" font-weight="900" fill="${OUT}">YOU</text>`;
-  named.forEach((t, i) => {
-    const rx = 52 + i * gap;
-    const ang = (-150 + i * 67) * (Math.PI / 180);
-    const x = cx + rx * Math.cos(ang);
-    const y = cy + rx * flat * Math.sin(ang);
-    const r = 5 + Math.sqrt(t.share_pct) * 1.9;
-    const label = `${escapeHtml(t.label)}`;
-    const share = bindSpan(ctx, `tracks.${t.id}.share_pct`, "pct")
-      .replace(/^<span/, "<tspan")
-      .replace(/<\/span>$/, "</tspan>");
-    const lx = x < cx ? x - r - 5 : x + r + 5;
-    const anchor = x < cx ? "end" : "start";
-    const labelW = Math.max([...String(t.label)].length, 4) * 8 + 6;
-    if (x < cx) minX = Math.min(minX, lx - labelW);
-    else maxX = Math.max(maxX, lx + labelW);
-    out += `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><g class="an bob" style="--i:${i}"><circle r="${r.toFixed(1)}" fill="${colors[i % colors.length]}" stroke="${OUT}" stroke-width="2"/></g></g>
-      <text class="an rise" style="--i:${i + 4}" x="${lx.toFixed(1)}" y="${(y - 2).toFixed(1)}" text-anchor="${anchor}" font-size="13" font-weight="800" fill="#fffaf0" ${halo}>${label}</text>
-      <text x="${lx.toFixed(1)}" y="${(y + 13).toFixed(1)}" text-anchor="${anchor}" font-size="11.5" font-weight="700" fill="#c9c4bb" ${halo}>${share}</text>`;
+  const named = tracks.filter((t) => t.kind !== "belt");
+  const room = belt ? 4 : 5;
+  const rows = named.slice(0, room);
+  const more = named.length > room;
+  // The tracks past the room fold into one row with their combined share.
+  const rest = named.slice(room);
+  const restShare = rest.reduce((sum, t) => sum + (t.share_pct ?? 0), 0);
+  const list = [
+    ...rows,
+    ...(more ? [{ more: true }] : []),
+    ...(belt ? [belt] : []),
+  ];
+  const lines = list.map((t, k) => {
+    const branch = k === list.length - 1 ? "└──" : "├──";
+    if (t.more)
+      return `<div class="tr dim an rise" style="--i:${k + 1}"><span class="br">${branch}</span><span class="nm">…${rest.length} more</span><span class="mt"><i style="--w:${Math.round(restShare)}%"></i></span><span>${formatStat(restShare, "pct")}</span></div>`;
+    const label = t.kind === "belt" ? "unnamed" : t.label;
+    return `<div class="tr an rise" style="--i:${k + 1}"><span class="br">${branch}</span><span class="nm">${escapeHtml(label)}</span><span class="mt"><i style="--w:${Math.round(t.share_pct)}%"></i></span>${bindSpan(ctx, `tracks.${t.id}.share_pct`, "pct")}</div>`;
   });
-  let bottom = cy + maxRx * flat + 16;
-  if (belt) {
-    const rx = maxRx;
-    const rand = seeded(7);
-    for (let k = 0; k < 46; k += 1) {
-      const a = (k / 46) * Math.PI * 2;
-      const j = (rand() - 0.5) * 6;
-      out += `<circle class="an twinkle" style="--i:${k % 9}" cx="${(cx + (rx + j) * Math.cos(a)).toFixed(1)}" cy="${(cy + (rx + j) * flat * Math.sin(a)).toFixed(1)}" r="${(1.4 + rand() * 1.6).toFixed(1)}" fill="#c7c0b4"/>`;
-    }
-    // Metrics-only work is never named, but it is still one of the codebases counted.
-    const share = bindSpan(ctx, `tracks.${belt.id}.share_pct`, "pct")
-      .replace(/^<span/, "<tspan")
-      .replace(/<\/span>$/, "</tspan>");
-    out += `<text class="an rise" style="--i:${named.length + 4}" x="${cx}" y="${(cy + maxRx * flat + 24).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#c9c4bb">unnamed · ${share}</text>`;
-    bottom += 16;
-  }
-  const top = cy - maxRx * flat - 26;
-  // Centered on YOU, wide enough for whichever side reaches further.
-  const half = Math.max(cx - minX, maxX - cx);
-  return svgArt(
-    `${(cx - half).toFixed(1)} ${top.toFixed(1)} ${(half * 2).toFixed(1)} ${(bottom - top).toFixed(1)}`,
-    out,
-  );
+  return `<div class="pnl tree"><div class="tr root">~/${bindSpan(ctx, "year", "text")}</div>${lines.join("")}</div>`;
 }
 
-function cratesArt(n) {
-  const k = Math.max(2, Math.min(n, 6));
-  const pos = [
-    [0, 0],
-    [1, 0],
-    [2, 0],
-    [0.5, 1],
-    [1.5, 1],
-    [1, 2],
-  ].slice(0, k);
-  const W = 86;
-  let out = "";
-  pos.forEach(([c, r], i) => {
-    const x = 14 + c * (W + 4);
-    const y = 200 - (r + 1) * 66;
-    out += `<g transform="translate(${x} ${y})"><g class="an drop" style="--i:${i}"><rect width="${W}" height="62" rx="3" fill="#c9965e" stroke="${OUT}" stroke-width="2.4"/>
-      <path d="M4 12h${W - 8}M4 31h${W - 8}M4 50h${W - 8}" stroke="#a5743f" stroke-width="5"/><path d="M6 6l${W - 12} 50M6 56l${W - 12} -50" stroke="#8c5f31" stroke-width="5" stroke-linecap="round"/>
-      <rect x="${W / 2 - 15}" y="24" width="30" height="14" rx="2" fill="#fffaf0" stroke="${OUT}" stroke-width="1.6"/></g></g>`;
+/** receipt: a CI run for the year, every stat a passing check, ending exit 0. */
+function ciVisual(ctx, name) {
+  const s = ctx.stats;
+  const n = (p) => resolveStat(s, p);
+  const prs = s.shipping_unit === "prs";
+  const rows = [
+    [
+      prs
+        ? countNoun(n("totals.merged_prs"), "merged PR", "merged PRs")
+        : countNoun(n("totals.commits"), "commit", "commits"),
+      prs ? "totals.merged_prs" : "totals.commits",
+      "int",
+    ],
+    [
+      countNoun(n("totals.shipped_builds"), "thing shipped", "things shipped"),
+      "totals.shipped_builds",
+      "int",
+    ],
+    [
+      countNoun(n("totals.releases"), "release", "releases"),
+      "totals.releases",
+      "int",
+    ],
+    [
+      "longest streak",
+      "streak.days",
+      "int",
+      ` ${countNoun(n("streak.days"), "day", "days")}`,
+    ],
+    [
+      "busiest week",
+      "biggest_week.count",
+      "int",
+      ` ${unitShort(s, n("biggest_week.count"))}`,
+    ],
+    ["peak hour", "hours.peak_hour", "hour"],
+    ["shipping day", "weekday.top_name", "text"],
+    [
+      "top language",
+      "languages.top_share_pct",
+      "pct",
+      "",
+      "languages.top_name",
+    ],
+    ["with an agent", "agents.share_pct", "pct"],
+    [
+      countNoun(n("totals.codebases"), "codebase", "codebases"),
+      "totals.codebases",
+      "int",
+    ],
+  ].filter(([, p, , , pre]) => {
+    const v = n(p);
+    if (pre && !n(pre)) return false;
+    return (
+      v !== null &&
+      v !== undefined &&
+      !(p === "totals.releases" && v === 0) &&
+      !(p === "agents.share_pct" && v === 0)
+    );
   });
-  return svgArt(
-    `0 0 ${14 * 2 + 3 * (W + 4)} 210`,
-    `${out}<rect x="6" y="200" width="${14 * 2 + 3 * (W + 4) - 12}" height="5" rx="2.5" fill="${OUT}"/>`,
-  );
-}
-
-/** A bespoke drawing for a build without showable media. Three moods, picked by index. */
-function buildDrawing(index, ink, bg) {
-  const v = index % 3;
-  const soft = `fill="${ink}" fill-opacity=".14"`;
-  if (v === 0) {
-    let bars = "";
-    for (let i = 0; i < 7; i += 1) {
-      const h = 20 + ((i * 37) % 60);
-      bars += `<g class="an grow" style="--i:${i}"><rect x="${140 + i * 22}" y="${190 - h}" width="14" height="${h}" rx="3" fill="${ink}" opacity="${i === 5 ? 1 : 0.45}"/></g>`;
-    }
-    return svgArt(
-      "0 0 340 240",
-      `<rect x="10" y="20" width="320" height="200" rx="14" fill="${bg}" stroke="${ink}" stroke-width="3"/>
-       <path d="M10 48h320" stroke="${ink}" stroke-width="2.5"/><circle cx="30" cy="34" r="5" fill="#ff5a36"/><circle cx="46" cy="34" r="5" fill="#ffd24a"/><circle cx="62" cy="34" r="5" fill="#1d9a6c"/>
-       <rect x="24" y="64" width="90" height="12" rx="6" ${soft}/><rect x="24" y="86" width="70" height="12" rx="6" ${soft}/><rect x="24" y="108" width="80" height="12" rx="6" ${soft}/><rect x="24" y="130" width="60" height="12" rx="6" ${soft}/>
-       ${bars}<g class="an pop" style="--i:9"><circle cx="292" cy="78" r="22" fill="#d4f53c" stroke="${OUT}" stroke-width="2.5"/><path d="M282 78l7 7 13-14" fill="none" stroke="${OUT}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></g>`,
-    );
-  }
-  if (v === 1) {
-    return svgArt(
-      "0 0 340 240",
-      `<g class="an rise" style="--i:0"><rect x="14" y="40" width="230" height="150" rx="10" fill="${bg}" stroke="${ink}" stroke-width="3"/><path d="M14 62h230" stroke="${ink}" stroke-width="2.5"/>
-       <rect x="30" y="78" width="120" height="10" rx="5" ${soft}/><rect x="30" y="98" width="190" height="34" rx="6" ${soft}/><rect x="30" y="142" width="150" height="34" rx="6" ${soft}/></g>
-       <g class="an rise" style="--i:3"><rect x="228" y="70" width="92" height="160" rx="16" fill="${OUT}" stroke="${ink}" stroke-width="3"/><rect x="238" y="88" width="72" height="120" rx="6" fill="${bg}"/>
-       <rect x="246" y="100" width="56" height="10" rx="5" ${soft}/><rect x="246" y="118" width="40" height="10" rx="5" ${soft}/><rect x="246" y="168" width="56" height="26" rx="8" fill="#d4f53c"/></g>
-       <g class="an bob" style="--i:2"><path d="M180 30c20-18 50-18 66 4" fill="none" stroke="${ink}" stroke-width="3" stroke-dasharray="6 6" stroke-linecap="round"/></g>`,
-    );
-  }
-  let rows = "";
-  for (let i = 0; i < 5; i += 1) {
-    rows += `<g transform="translate(40 ${52 + i * 34})"><g class="an tick" style="--i:${i}"><circle r="11" fill="#1d9a6c" stroke="${OUT}" stroke-width="2"/><path d="M-5 0l3.5 3.5 7-7" fill="none" stroke="#fffaf0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g>
-      <rect x="22" y="-6" width="${150 + ((i * 41) % 80)}" height="12" rx="6" ${soft}/></g>`;
-  }
-  return svgArt(
-    "0 0 340 240",
-    `<rect x="10" y="22" width="320" height="200" rx="14" fill="${bg}" stroke="${ink}" stroke-width="3"/>${rows}`,
-  );
+  const body = rows
+    .map(([label, p, f, suffix = "", pre], k) => {
+      const lead = pre ? `${bindSpan(ctx, pre, "text")} ` : "";
+      return `<div class="cr an rise" style="--i:${k + 2}"><span><b>✓</b> ${label}</span><span>${lead}${bindSpan(ctx, p, f)}${suffix}</span></div>`;
+    })
+    .join("");
+  const who = escapeHtml(name ? `${name}’s` : "Your");
+  const logo = ctx.logo
+    ? `<div class="logo"><span class="lm">${ctx.logo.svg}</span><span>${escapeHtml(ctx.logo.label)}</span></div>`
+    : "";
+  return `<div class="cis"><div class="ci an rise"><div class="ci-h"><b class="ok">✓</b><span>${who} ${bindSpan(ctx, "year", "text")}: all checks passed</span></div>${body}<div class="ci-f">exit 0</div></div>${logo}</div>`;
 }
 
 // ------------------------------------------------------------- media visuals
@@ -3825,175 +4045,29 @@ export function mediaSize(bytes) {
   return null;
 }
 
-function browserFrame(inner, extra = "") {
-  return `<div class="frame browser an rise"><div class="fbar"><i></i><i></i><i></i></div><div class="fview">${inner}${extra}</div></div>`;
-}
-
-function replayVisual(ctx, v) {
-  const lines = (v.lines ?? []).slice(0, 8).map((l) => String(l).slice(0, 46));
-  if (v.style === "checks") {
-    return `<div class="frame checks an rise"><div class="ttl">${escapeHtml(String(v.title ?? "").slice(0, 60))}</div>${lines
-      .map(
-        (l, i) =>
-          `<div class="ck" style="--i:${i}"><b class="dot"></b><span>${escapeHtml(l)}</span></div>`,
-      )
-      .join("")}</div>`;
-  }
-  return `<div class="frame term an rise"><div class="ttl"><b></b>${escapeHtml(String(v.title ?? "").slice(0, 60))}</div><div class="tbody">${lines
-    .map(
-      (l, i) =>
-        `<div class="ln" style="--n:${Math.max(1, [...l].length)};--i:${i}">${escapeHtml(l)}</div>`,
-    )
-    .join(
-      "",
-    )}<div class="caret" style="--i:${lines.length}"></div></div></div>`;
-}
-
-function buildVisual(ctx, slide, index, ink, bg) {
-  const v = slide.visual ?? {};
-  const type = v.type ?? (v.html ? "html" : "drawing");
-  if (type === "html")
-    return `<div class="custom">${validateVisualHtml(v.html)}</div>`;
-  if (type === "replay") return replayVisual(ctx, v);
-  if (type === "frame" || type === "scan" || type === "clip") {
-    const tag = mediaTag(ctx, v.media, type === "scan" ? "" : "pan");
-    if (!tag) {
-      ctx.warnings.push(
-        `media "${v.media}" is not in media-manifest.json; drew a fallback for slide ${index + 1}`,
-      );
-      return buildDrawing(index, ink, bg);
-    }
-    const size = ctx.media.get(v.media)?.size;
-    if (v.device === "phone" && size && size.width > size.height) {
-      ctx.warnings.push(
-        `media "${v.media}" is landscape (${size.width}×${size.height}); slide ${index + 1} shows it in a browser frame, not a phone`,
-      );
-    } else if (v.device === "phone")
-      return `<div class="frame handset an rise"><div class="fview">${tag}</div></div>`;
-    if (type === "scan")
-      return browserFrame(
-        tag,
-        `<div class="scanline an"></div><div class="stamp an">PASS</div>`,
-      );
-    return browserFrame(tag);
-  }
-  return buildDrawing(index, ink, bg);
-}
-
-function wallVisual(ctx, slide, statsTotal) {
-  const ids = (slide.media ?? []).filter((id) => ctx.media.has(id)).slice(0, 4);
-  const missing = (slide.media ?? []).filter((id) => !ctx.media.has(id));
-  if (missing.length)
-    ctx.warnings.push(
-      `wall media not in media-manifest.json: ${missing.join(", ")}`,
-    );
-  const captions = slide.captions ?? [];
-  const chips = (slide.chips ?? []).slice(0, 6);
-  const chipRow = chips.length
-    ? `<div class="chips">${chips.map((c, i) => `<span class="chip an pop" style="--i:${i + 4}">${escapeHtml(clip(String(c), 28))}</span>`).join("")}</div>`
-    : "";
-  if (!ids.length)
-    return `<div class="vis">${cratesArt(statsTotal)}</div>${chipRow}`;
-  const cards = ids
-    .map(
-      (id, i) =>
-        `<figure class="card" style="--k:${i}">${mediaTag(ctx, id)}${captions[i] ? `<figcaption>${escapeHtml(String(captions[i]).slice(0, 28))}</figcaption>` : ""}</figure>`,
-    )
-    .join("");
-  return `<div class="vis"><div class="wall n${ids.length}">${cards}</div></div>${chipRow}`;
-}
-
-function beforeAfterVisual(ctx, slide) {
-  const [a, b] = slide.media ?? [];
-  const before = mediaTag(ctx, a);
-  const after = mediaTag(ctx, b, "after");
-  if (!before || !after) {
-    ctx.warnings.push(
-      "before-after needs two media ids from media-manifest.json; drew a fallback",
-    );
-    return buildDrawing(1, slide.ink ?? "#1b1340", slide.bg ?? "#e8e1ff");
-  }
-  return browserFrame(
-    `${before}${after}<div class="wipe an"></div><span class="tagl">before</span><span class="tagr">after</span>`,
-  );
-}
-
-function receiptVisual(ctx, name) {
-  const s = ctx.stats;
-  const weekCount = resolveStat(s, "biggest_week.count");
-  const unitShort =
-    s.shipping_unit === "prs"
-      ? countNoun(weekCount, "PR", "PRS")
-      : countNoun(weekCount, "COMMIT", "COMMITS");
-  const rows = [
-    [
-      s.shipping_unit === "prs" ? "MERGED PRS" : "COMMITS",
-      s.shipping_unit === "prs" ? "totals.merged_prs" : "totals.commits",
-      "int",
-    ],
-    ["THINGS SHIPPED", "totals.shipped_builds", "int"],
-    ["RELEASES", "totals.releases", "int"],
-    [
-      "LONGEST STREAK",
-      "streak.days",
-      "int",
-      countNoun(resolveStat(s, "streak.days"), " DAY", " DAYS"),
-    ],
-    ["BIGGEST WEEK", "biggest_week.count", "int", ` ${unitShort}`],
-    ["PEAK HOUR", "hours.peak_hour", "hour"],
-    ["SHIPPING DAY", "weekday.top_name", "text"],
-    [
-      "TOP LANGUAGE",
-      "languages.top_share_pct",
-      "pct",
-      "",
-      "languages.top_name",
-    ],
-    ["WITH AN AGENT", "agents.share_pct", "pct"],
-    ["CODEBASES", "totals.codebases", "int"],
-  ].filter(([, p, , , pre]) => {
-    const v = resolveStat(s, p);
-    if (pre && !resolveStat(s, pre)) return false;
-    return (
-      v !== null &&
-      v !== undefined &&
-      !(p === "totals.releases" && v === 0) &&
-      !(p === "agents.share_pct" && v === 0)
-    );
-  });
-  const body = rows
-    .map(([label, p, f, suffix = "", pre]) => {
-      const lead = pre ? `${bindSpan(ctx, pre, "text")} ` : "";
-      return `<div class="rr"><span>${label}</span><span>${lead}${bindSpan(ctx, p, f)}${suffix}</span></div>`;
-    })
-    .join("");
-  const who = name ? `${escapeHtml(name.toUpperCase())} · ` : "";
-  return `<div class="receipt an print"><div class="rh">${s.year} SHIPPING RECEIPT</div><div class="rs">${who}${escapeHtml(s.edition.scope_line)}</div><div class="rule"></div>${body}<div class="rule"></div><div class="rr tot"><span>YEAR SHIPPED</span><span>PAID ✓</span></div><div class="bar"></div></div>`;
-}
-
 // ---------------------------------------------------------------- slide kinds
 
-const KIND_STYLE = {
-  opener: ["#1f5130", "#fffaf0"],
-  shipped: ["#d4f53c", "#141414"],
-  build: [
-    ["#14204a", "#ffffff"],
-    ["#ff7a45", "#1a0f08"],
-    ["#c4f0dc", "#0f2a1f"],
-  ],
-  more: ["#f3e9dc", "#1a1410"],
-  "before-after": ["#e8e1ff", "#1b1340"],
-  ytd: ["#161a3a", "#7fdcff"],
-  releases: ["#ffd56b", "#2a1a05"],
-  streak: ["#0f0f0f", "#d4f53c"],
-  weekday: ["#ff8fb1", "#2a0614"],
-  week: ["#2a1630", "#ffa565"],
-  languages: ["#f5efe2", "#1a1a1a"],
-  hour: ["#101c33", "#ffd166"],
-  agents: ["#bfe1ff", "#0d1b2e"],
-  codebases: ["#161616", "#d4f53c"],
-  receipt: ["#ff5a36", "#1a1a1a"],
-  custom: ["#111111", "#ffffff"],
+/**
+ * Each kind's surface: the theme's dark or light one, alternating through the
+ * default deck. Colours, type and corners come from the resolved theme.
+ */
+const KIND_MODE = {
+  opener: "dark",
+  shipped: "light",
+  build: "dark",
+  more: "dark",
+  "before-after": "light",
+  ytd: "light",
+  releases: "dark",
+  streak: "dark",
+  weekday: "light",
+  week: "dark",
+  languages: "light",
+  hour: "dark",
+  agents: "light",
+  codebases: "dark",
+  receipt: "light",
+  custom: "dark",
 };
 /** Shortens text to at most `max` characters, at a word break, with an ellipsis. */
 function clip(text, max) {
@@ -4003,7 +4077,7 @@ function clip(text, max) {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
-export const SLIDE_KINDS = Object.keys(KIND_STYLE);
+export const SLIDE_KINDS = Object.keys(KIND_MODE);
 
 /** The noun for a count: one form for exactly 1, the other for anything else. */
 const countNoun = (n, one, many) => (Number(n) === 1 ? one : many);
@@ -4146,28 +4220,112 @@ function numberHtml(ctx, number) {
 
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 
+/**
+ * The one-line monospace caption above a slide: a command or a code comment.
+ * Copy in {{…}} is bound like any other slide text.
+ */
+function defaultCaption(kind, stats, build) {
+  const prs = stats.shipping_unit === "prs";
+  switch (kind) {
+    case "opener":
+      return "$ wrapped --year {{year|text}}";
+    case "shipped":
+      return prs ? "$ git log --merges --oneline" : "$ git log --oneline";
+    case "build":
+      return build
+        ? `// shipped · {{builds.${build.id}.span_label|text}}`
+        : "// shipped";
+    case "more":
+      return "// and also";
+    case "before-after":
+      return "$ git diff before after";
+    case "ytd":
+      return "// same date, every year";
+    case "releases":
+      return "$ git tag --list";
+    case "streak":
+      return "// longest streak";
+    case "weekday":
+      return "$ wrapped --by weekday";
+    case "week":
+      return stats.biggest_week.start_label
+        ? "// busiest week · {{biggest_week.start_label|text}}"
+        : "// busiest week";
+    case "languages":
+      return "// languages";
+    case "hour":
+      return "// peak hour";
+    case "agents":
+      return "// co-written";
+    case "codebases":
+      return "$ tree ~/{{year|text}} -L 1";
+    case "receipt":
+      return "$ wrapped build --year {{year|text}}";
+    default:
+      return "";
+  }
+}
+
+/** A slide about one build wears its track's theme when stories.json gives one. */
+function themeFor(ctx, build) {
+  if (build) {
+    const t = ctx.stats.tracks.find(
+      (x) => x.kind !== "belt" && x.label === build.track,
+    );
+    if (t && ctx.themes.tracks[t.id]) return ctx.themes.tracks[t.id];
+  }
+  return ctx.themes.default;
+}
+
+function rgba(hex, alpha) {
+  const h = normalizeHex(hex).slice(1);
+  const [r, g, b] = [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16));
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+/** The slide's colours, type and corners as CSS custom properties. */
+function slideStyle(ctx, slide, kind, build) {
+  const theme = themeFor(ctx, build);
+  let mode = KIND_MODE[kind];
+  let t = theme;
+  if (slide.bg) {
+    mode = luminance(slide.bg) < 0.18 ? "dark" : "light";
+    t = { ...theme, [mode === "dark" ? "surface" : "paper"]: slide.bg };
+  }
+  const p = slidePalette(t, mode);
+  let accents = p.accents;
+  let text = p.text;
+  let caption = p.caption;
+  if (slide.ink) {
+    accents = [slide.ink, slide.ink, slide.ink];
+    text = slide.ink;
+    caption = slide.ink;
+  }
+  if (slide.text_ink) text = slide.text_ink;
+  const [a1, a2, a3] = accents;
+  const solid = accentFill(a1);
+  return {
+    mode,
+    type: t.type,
+    style: `--bg:${p.bg};--ink:${text};--mut:${p.muted};--cap:${caption};--a1:${a1};--a2:${a2};--a3:${a3};--on-a:${solid.on};--fill:${solid.fill};--pnl:${p.panel};--line:${p.line};--g1:${rgba(p.rawAccents[0], p.glowAlpha)};--g2:${rgba(p.rawAccents[1], p.glowAlpha)};--nw:${t.numberWeight};--rad:${t.radius}`,
+  };
+}
+
 function slideHtml(ctx, slide, i, total) {
   const kind = slide.kind ?? "custom";
-  if (!KIND_STYLE[kind])
+  if (!KIND_MODE[kind])
     throw new WrappedError(
       `Unknown slide kind "${kind}" (slide ${i + 1}); kinds: ${SLIDE_KINDS.join(", ")}`,
     );
-  let [bg, ink] = Array.isArray(KIND_STYLE[kind][0])
-    ? KIND_STYLE[kind][ctx.buildCount % 3]
-    : KIND_STYLE[kind];
-  bg = slide.bg ?? bg;
-  ink = slide.ink ?? ink;
-  const textInk =
-    slide.text_ink ??
-    (["streak", "week", "hour", "ytd", "codebases"].includes(kind)
-      ? "#ffffff"
-      : ink);
-  for (const c of [bg, ink, textInk])
-    if (!COLOR_RE.test(c))
+  for (const key of ["bg", "ink", "text_ink"])
+    if (slide[key] !== undefined && !COLOR_RE.test(slide[key]))
       throw new WrappedError(
-        `Slide ${i + 1}: colors must be 6-digit hex like #1a2b3c, got "${c}"`,
+        `Slide ${i + 1}: colors must be 6-digit hex like #1a2b3c, got "${slide[key]}"`,
       );
   const defaults = kindDefaults(kind, ctx.stats, slide, ctx.buildCount);
+  const build =
+    kind === "build" ? resolveStat(ctx.stats, `builds.${slide.build}`) : null;
+  const look = slideStyle(ctx, slide, kind, build);
   const lead = slide.lead ?? defaults.lead;
   const sentence = slide.sentence ?? defaults.sentence;
   const number =
@@ -4186,66 +4344,61 @@ function slideHtml(ctx, slide, i, total) {
       ),
     ),
   );
-  let deco = "";
+  const capSource =
+    slide.caption === null
+      ? ""
+      : slide.caption !== undefined
+        ? String(slide.caption).slice(0, 80)
+        : defaultCaption(kind, ctx.stats, build);
+  const cap = capSource
+    ? `<p class="cap a" style="--d:0">${richText(ctx, capSource)}</p>`
+    : "";
   let vis = "";
   let after = "";
   let cls = "";
   switch (kind) {
-    case "opener":
-      deco = giftwrapDeco();
-      break;
     case "shipped":
-      vis = parcelsArt(ctx.stats.totals.shipped_builds);
+      vis = shippedVisual(ctx);
       break;
     case "build":
-      vis = buildVisual(ctx, slide, ctx.buildCount, ink, bg);
+      vis = buildVisual(ctx, slide, ctx.buildCount, build);
       ctx.buildCount += 1;
       break;
-    case "more": {
-      const w = wallVisual(
-        ctx,
-        slide,
-        Math.max(2, ctx.stats.totals.shipped_builds - ctx.buildCount),
-      );
-      after = w;
+    case "more":
+      ({ vis, after } = moreVisual(ctx, slide));
       break;
-    }
     case "before-after":
-      vis = beforeAfterVisual(ctx, { ...slide, bg, ink });
+      vis = beforeAfterVisual(ctx, slide);
       break;
     case "ytd":
-      vis = yearBarsArt(ctx, ink);
+      vis = ytdVisual(ctx);
       break;
     case "releases":
-      vis = tagsArt(ctx.stats);
+      vis = releasesVisual(ctx);
       break;
     case "streak":
-      vis = calendarArt(ctx.stats, ink);
+      vis = streakVisual(ctx);
       break;
     case "weekday":
-      vis = weekdayBars(ctx);
+      vis = weekdayVisual(ctx);
       break;
     case "week":
-      deco = `<div class="deco"><canvas class="scene" data-scene="stars" data-seed="11"></canvas></div>`;
-      vis = skylineArt(ctx.stats);
+      vis = weekVisual(ctx);
       break;
     case "languages":
-      vis = cakeArt(ctx);
+      vis = languagesVisual(ctx);
       break;
     case "hour":
-      deco = `<div class="deco"><canvas class="scene" data-scene="stars" data-seed="5"></canvas></div>`;
-      vis = clockArt(ctx.stats, ink);
+      vis = hourVisual(ctx);
       break;
     case "agents":
-      vis = iconArrayArt(ctx.stats, ink);
+      vis = agentsVisual(ctx);
       break;
     case "codebases":
-      vis = orbitsArt(ctx);
+      vis = codebasesVisual(ctx);
       break;
     case "receipt":
-      deco = `<div class="deco"><canvas class="scene" data-scene="confetti" data-seed="3"></canvas></div>`;
-      vis = receiptVisual(ctx, ctx.name);
-      cls = " fill";
+      vis = ciVisual(ctx, ctx.name);
       break;
     case "custom":
       if (slide.visual?.html)
@@ -4259,7 +4412,7 @@ function slideHtml(ctx, slide, i, total) {
   let body;
   if (kind === "opener") {
     const who = escapeHtml(ctx.name ? `${ctx.name}’s` : "Your");
-    body = `<div class="tagwrap"><div class="gift-tag an swingin"><i class="hole"></i><div class="tg-name">${who}</div><div class="tg-year">${ctx.stats.year}</div><div class="tg-w">wrapped.</div></div></div>`;
+    body = `<div class="open">${cap}<div class="o-name a" style="--d:1">${who}</div><div class="o-year a" style="--d:2">${bindSpan(ctx, "year", "text")}</div><div class="o-w a" style="--d:3">wrapped.</div></div>`;
   } else {
     const parts = [];
     if (lead)
@@ -4269,12 +4422,12 @@ function slideHtml(ctx, slide, i, total) {
       parts.push(
         `<p class="eb a" style="--d:3">${richText(ctx, sentence)}</p>`,
       );
-    const txt = `<div class="txt" style="color:${textInk}">${parts.join("")}</div>`;
+    const txt = `<div class="txt">${parts.join("")}</div>`;
     const visBlock = vis ? `<div class="vis a" style="--d:4">${vis}</div>` : "";
-    body = `${txt}${visBlock}${after}`;
+    body = `${cap}${txt}${visBlock}${after}`;
     if (!vis && !after) cls += " solo";
   }
-  return `<section class="slide k-${kind}${cls}" data-kind="${kind}" data-dur="${dur}" style="--bg:${bg};--ink:${ink}" aria-roledescription="slide" aria-label="${i + 1} of ${total}">${deco}<div class="body">${body}</div></section>`;
+  return `<section class="slide k-${kind} m-${look.mode} ty-${look.type}${cls}" data-kind="${kind}" data-dur="${dur}" style="${look.style}" aria-roledescription="slide" aria-label="${i + 1} of ${total}"><div class="body">${body}</div></section>`;
 }
 
 // -------------------------------------------------------------------- render
@@ -4288,10 +4441,7 @@ export function defaultStories(stats) {
   if (stats.totals.shipped_builds > builds.length) {
     slides.push({
       kind: "more",
-      chips: stats.builds
-        .slice(3, 8)
-        .map((b) => b.label ?? b.track)
-        .filter(Boolean),
+      chips: stats.builds.slice(3, 8).map(buildName).filter(Boolean),
     });
   }
   if (Object.keys(stats.ytd.by_year).length > 1) slides.push({ kind: "ytd" });
@@ -4391,7 +4541,27 @@ export function deckMusicScore(slides) {
   return deckScores.get(key);
 }
 
-const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="8" y="24" width="48" height="34" rx="5" fill="#ff5a36"/><rect x="4" y="16" width="56" height="12" rx="4" fill="#ff7a59"/><rect x="28" y="16" width="8" height="42" fill="#d4f53c"/><path d="M32 16c-6-10-16-10-14-3 1 3 8 3 14 3zm0 0c6-10 16-10 14-3-1 3-8 3-14 3z" fill="#d4f53c"/></svg>\n`;
+/** The deck's tab icon: a rounded code mark in the theme's main accent. */
+function faviconSvg(theme) {
+  const a1 = theme.accents[0];
+  const on =
+    contrastRatio(a1, "#ffffff") >= contrastRatio(a1, "#111111")
+      ? "#ffffff"
+      : "#111111";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="4" y="4" width="56" height="56" rx="${Math.round(16 * theme.radius)}" fill="${a1}"/><path d="M26 22 16 32l10 10M38 22l10 10-10 10" fill="none" stroke="${on}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>\n`;
+}
+
+/**
+ * The resolved default theme as custom properties on :root, for every slide
+ * and for any kit that draws in the deck's look (an opener, say).
+ */
+function themeRootCss(theme) {
+  const [a1, a2, a3] = theme.accents;
+  const fonts = Object.entries(FONT_STACKS)
+    .map(([k, v]) => `--font-${k}:${v};`)
+    .join("");
+  return `:root{--theme-surface:${theme.surface};--theme-paper:${theme.paper};--theme-accent-1:${a1};--theme-accent-2:${a2};--theme-accent-3:${a3};--theme-type:${theme.type};--theme-font:var(--font-${theme.type});--theme-radius:${theme.radius};${fonts}}`;
+}
 
 /**
  * Renders <out>/index.html and favicon.svg from the template, stories and the
@@ -4421,6 +4591,17 @@ export function render(options = {}) {
       ? path.join(path.dirname(statsPath), "media-manifest.json")
       : null);
   const { media } = loadMedia(mediaPath);
+  const brandPath =
+    options["brand-candidates"] ??
+    (typeof statsPath === "string"
+      ? path.join(path.dirname(statsPath), "brand-candidates.json")
+      : null);
+  const candidates =
+    options.brand && typeof options.brand === "object"
+      ? options.brand
+      : brandPath && fs.existsSync(brandPath)
+        ? readJson(brandPath)
+        : null;
   const name = String(options.name ?? stories.name ?? "")
     .trim()
     .slice(0, 40);
@@ -4432,7 +4613,22 @@ export function render(options = {}) {
     warnings: [],
     buildCount: 0,
     name,
+    logo: null,
   };
+  const namedTracks = (stats.tracks ?? []).filter((t) => t.kind !== "belt");
+  ctx.themes = resolveTheme({
+    storiesTheme: stories.theme,
+    candidates,
+    trackIds: namedTracks.map((t) => t.id),
+    warn: (w) => ctx.warnings.push(w),
+  });
+  // A product logo only for a full (named) track, and only as a clean inline SVG.
+  const mainTrack = namedTracks.find((t) => t.id === candidates?.main);
+  const logoSvg = candidates?.tracks?.[candidates?.main]?.logo;
+  if (mainTrack?.kind === "named" && logoSvg) {
+    const svg = cleanLogo(logoSvg);
+    if (svg) ctx.logo = { svg, label: mainTrack.label };
+  }
   const slides = Array.isArray(stories.slides) ? stories.slides : [];
   if (!slides.length) throw new WrappedError("stories.json has no slides");
   if (slides.length > 20)
@@ -4454,6 +4650,7 @@ export function render(options = {}) {
       escapeHtml(`${title}: what got built and shipped this year.`),
     )
     .replace("<!--SLIDES-->", () => sections)
+    .replace("/*THEME*/", () => themeRootCss(ctx.themes.default))
     .replace(
       /\/\*STATS\*\/[\s\S]*?\/\*END\*\//,
       // The statement ends after the marker, whatever a formatter did inside it.
@@ -4475,9 +4672,13 @@ export function render(options = {}) {
   ensureDir(options.out);
   const htmlPath = path.join(options.out, "index.html");
   fs.writeFileSync(htmlPath, html);
-  fs.writeFileSync(path.join(options.out, "favicon.svg"), FAVICON);
+  fs.writeFileSync(
+    path.join(options.out, "favicon.svg"),
+    faviconSvg(ctx.themes.default),
+  );
   return {
     html: htmlPath,
+    theme: ctx.themes.source,
     slides: slides.length,
     warnings: ctx.warnings,
     media: [...ctx.usedMedia],

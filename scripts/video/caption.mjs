@@ -52,14 +52,19 @@ function toLines(html, inlineSep) {
 
 /**
  * The words a slide says, one line per block: its text block (lead, big
- * number, sentence), or for a slide without one (the opener) all its text.
+ * number, sentence), or for a slide without one (the opener) all its text
+ * but its caption line.
  * Chart labels and chips inside visuals are left out. Inline tags join
  * without a space, as the eye reads them.
  */
 export function slideText(slideHtml) {
   const block = textBlock(slideHtml);
-  return toLines(block ?? slideHtml, "");
+  return toLines(block ?? withoutCaptionLine(slideHtml), "");
 }
+
+/** A slide's monospace caption line (`$ wrapped --year 2026`) is decoration, not words for a post. */
+const withoutCaptionLine = (html) =>
+  html.replace(/<p\b[^>]*\bclass="cap\b[^"]*"[^>]*>[\s\S]*?<\/p>/g, "");
 
 /** The same words with every tag removed and nothing between them, for the leak scan. */
 export function slideTextJoined(slideHtml) {
