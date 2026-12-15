@@ -27,7 +27,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildCaption } from "./video/caption.mjs";
+import { buildCaption, CREDIT_ADDRESS } from "./video/caption.mjs";
 import { findChrome, openDeck, toolGuidance } from "./video/chrome.mjs";
 import { encodeArgs, SIZES as VIDEO_SIZES } from "./video/ffmpeg.mjs";
 import {
@@ -60,7 +60,12 @@ import {
   slidePalette,
 } from "./theme.mjs";
 
-export { buildCaption, slideText } from "./video/caption.mjs";
+export {
+  buildCaption,
+  CREDIT_ADDRESS,
+  CREDIT_LINE,
+  slideText,
+} from "./video/caption.mjs";
 export {
   cdpClient,
   chromeArgs,
@@ -5274,10 +5279,25 @@ function slideHtml(ctx, slide, i, total) {
     body = `${cap}${txt}${visBlock}${after}`;
     if (!vis && !after) cls += " solo";
   }
+  if (i === ctx.creditAt) body += CREDIT_HTML;
   return `<section class="slide k-${kind} m-${look.mode} ty-${look.type}${cls}" data-kind="${kind}" data-dur="${dur}" style="${look.style}" aria-roledescription="slide" aria-label="${i + 1} of ${total}">${before}<div class="body">${body}</div></section>`;
 }
 
 // -------------------------------------------------------------------- render
+
+/**
+ * One static line in the slide's own colours, inside its body, so it sits
+ * above the video's bottom band. Not a link: it holds no number, name or
+ * request, and the audit scans it like every other word.
+ */
+const CREDIT_HTML = `<p class="credit a" style="--d:5"><b>Make yours</b> <span>${CREDIT_ADDRESS}</span></p>`;
+
+/** The slide that carries the credit: the last receipt, or the last slide. */
+export function creditSlideIndex(slides) {
+  for (let i = slides.length - 1; i >= 0; i -= 1)
+    if (slides[i]?.kind === "receipt") return i;
+  return slides.length - 1;
+}
 
 /** A full default story for a deck-stats.json: every slide its data supports. */
 export function defaultStories(stats) {
@@ -5480,8 +5500,12 @@ export function render(options = {}) {
   if (!slides.length) throw new WrappedError("stories.json has no slides");
   if (slides.length > 20)
     throw new WrappedError(
-      "stories.json has more than 20 slides; pick the strongest 10–16",
+      "stories.json has more than 20 slides; pick the strongest 8–12",
     );
+  ctx.creditAt =
+    options.credit === false || options["no-credit"]
+      ? -1
+      : creditSlideIndex(slides);
   const sections = slides
     .map((s, i) => slideHtml(ctx, s, i, slides.length))
     .join("\n");
@@ -7104,6 +7128,7 @@ const BOOLEAN_FLAGS = new Set([
   "help",
   "print-score",
   "no-sound",
+  "no-credit",
   "no-music",
 ]);
 const REPEATABLE = new Set(["group"]);
@@ -7143,7 +7168,7 @@ export const USAGE = `code_wrapped.mjs <command> [options]
             [--redact-terms a,b]
   sanitize  --run-dir <dir> [--split-by-group]
   media     --run-dir <dir> [--max-per-build 3] [--approve id,id] [--gh-fixture f.json | --stats-export f.json]
-  render    --stats <deck-stats.json> --out <dist> [--stories stories.json] [--name N] [--year YYYY] [--no-sound]
+  render    --stats <deck-stats.json> --out <dist> [--stories stories.json] [--name N] [--year YYYY] [--no-sound] [--no-credit]
   audit     --html <index.html> --stats <deck-stats.json> [--manifest m.json] [--json]
   video     --html <index.html> --stats <deck-stats.json> --out <dir> [--manifest m.json]
             [--media-manifest m.json] [--cuts full,short,feed]

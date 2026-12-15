@@ -778,6 +778,14 @@ export declare function validateVisualHtml(
   },
 ): string;
 export declare function defaultStories(stats: DeckStats): Stories;
+/** The address the deck's credit line and caption point viewers to. */
+export declare const CREDIT_ADDRESS: string;
+/** caption.txt's line for a deck that carries the credit. */
+export declare const CREDIT_LINE: string;
+/** The slide that carries the credit: the last receipt, or the last slide. */
+export declare function creditSlideIndex(
+  slides: ReadonlyArray<{ kind?: string }>,
+): number;
 export declare function render(options: {
   stats: string | DeckStats;
   out: string;
@@ -792,6 +800,9 @@ export declare function render(options: {
   /** false (or "no-sound") leaves the deck without its sound button and score. */
   sound?: boolean;
   "no-sound"?: boolean;
+  /** false (or "no-credit") leaves out the "Make yours" line on the last slide. */
+  credit?: boolean;
+  "no-credit"?: boolean;
 }): {
   html: string;
   slides: number;

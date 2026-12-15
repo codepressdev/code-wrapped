@@ -334,6 +334,47 @@ check("the audit passes on the rendered deck", () => {
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 });
 
+const CREDIT = "github.com/codepressdev/code-wrapped";
+const creditLines = (text) =>
+  text.match(/<p class="credit\b[^"]*"[^>]*>[\s\S]*?<\/p>/g) ?? [];
+
+check(
+  "the last slide carries the credit; --no-credit leaves it out; both pass the audit",
+  () => {
+    const text = readFileSync(deck.html, "utf8");
+    const lines = creditLines(text);
+    assert.equal(lines.length, 1, "one credit line");
+    assert.match(lines[0], /Make yours/);
+    assert.ok(lines[0].includes(CREDIT), "the credit names the skill's home");
+    assert.doesNotMatch(lines[0], /<a\b/, "the credit is not a link");
+    const sections = text.split("<section ");
+    assert.match(
+      sections.find((s) => s.includes('class="credit')) ?? "",
+      /data-kind="receipt"/,
+      "the credit is on the receipt",
+    );
+
+    const dist = path.join(scratch, "no-credit-dist");
+    ok([
+      "render",
+      "--stats",
+      deck.stats,
+      "--name",
+      "Sam",
+      "--out",
+      dist,
+      "--no-sound",
+      "--no-credit",
+    ]);
+    const html = path.join(dist, "index.html");
+    const plain = readFileSync(html, "utf8");
+    assert.equal(creditLines(plain).length, 0, "--no-credit: no credit line");
+    assert.ok(!plain.includes(CREDIT), "--no-credit: no address");
+    const passed = cli(["audit", "--html", html, "--stats", deck.stats]);
+    assert.equal(passed.status, 0, `${passed.stdout}\n${passed.stderr}`);
+  },
+);
+
 check("private names never reach the stats or the deck", () => {
   for (const file of [deck.stats, deck.html]) {
     const text = readFileSync(file, "utf8").toLowerCase();
@@ -494,7 +535,8 @@ check("music writes a valid 48 kHz stereo 16-bit WAV, with no ffmpeg", () => {
     (m) => Number(m[1]),
   );
   const seconds = data / 4 / 48000;
-  const expected = Math.min(90, holds.reduce((a, b) => a + b, 0) / 1000);
+  // The full cut is 60 s at most.
+  const expected = Math.min(60, holds.reduce((a, b) => a + b, 0) / 1000);
   assert.ok(
     Math.abs(seconds - expected) < 0.5,
     `${seconds} s of music for ${expected} s of slides`,

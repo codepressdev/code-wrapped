@@ -6,7 +6,7 @@ user_invocable: true
 
 # Code Wrapped
 
-Turn a year of commits and merged pull requests into a story the person wants to share: a phone-shaped, tap-through deck of full-bleed slides. **Shipped work comes first.** Each thing they built gets its own slide, told as what it lets people do, shown with a screenshot, a short clip or a replay of it working. The numbers (streaks, busiest week, peak hour, languages, agents) come after and stay short.
+Turn a year of commits and merged pull requests into a story the person wants to share: a phone-shaped, tap-through deck of full-bleed slides. **Shipped work comes first.** Each of their top builds gets its own slide, told as what it lets people do, shown with a screenshot, a short clip or a replay of it working. The numbers (streaks, busiest week, peak hour, languages, agents) come after and stay short.
 
 Everything runs on this machine. Raw data never leaves it. What the person shares are the videos and the deck.
 
@@ -104,7 +104,7 @@ If ffmpeg is missing, `media` says so and skips. The deck still renders, with pr
 
 ## 4. Write the stories
 
-Read `references/story-catalog.md` before writing. It has the 16 slide archetypes, how to tell each build as a story, the visual options, and the confidentiality rewriting rules.
+Read `references/story-catalog.md` before writing. It has the 16 slide archetypes (a deck uses 8 to 12 of them, with at most 3 `build` slides), how to tell each build as a story, the visual options, and the confidentiality rewriting rules.
 
 Write `stories.json` next to the edition:
 
@@ -225,6 +225,8 @@ Then give the path to `index.html`, say which edition it is and what privacy eac
 
 - tap the right or left side (or press the arrow keys or Space) to move, hold to pause, press `k` to pause or play;
 - the round speaker button beside pause turns on the deck's original music; it is off until tapped (`render --no-sound` leaves it out);
+- the last slide ends with one small "Make yours" line pointing to `github.com/codepressdev/code-wrapped`, in the deck's own colours; offer to re-render with `--no-credit` if they would rather not have it (the audit passes either way);
+- hosted at a web address, the deck shows a Share button beside pause that opens the phone's share sheet or copies the page's address; opened as a file, it has none;
 - the file works offline and can be hosted anywhere as a static page;
 - only the files from `video`, `index.html` and `favicon.svg` are meant to be shared: `raw_context.json`, `stats-export.json`, `.collect-cache/`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done.
 
@@ -234,6 +236,6 @@ The deck exposes `window.__wrapped`:
 
 - `slideCount` and `durations` (ms per slide);
 - `seek(slideIndex, ms)`, which pauses autoplay and sets every animation, count-up and canvas to that time, so the same `(slideIndex, ms)` always draws the same frame; it returns a promise that resolves when the frame is ready;
-- `setMode('interactive' | 'video' | 'video-safe')`: `video` hides the pause button, the sound button and tap hints; `video-safe` also keeps text out of the top 12% and bottom 20% of the frame, where social apps draw their own controls.
+- `setMode('interactive' | 'video' | 'video-safe')`: `video` hides the pause, sound and Share buttons and tap hints; `video-safe` also keeps text out of the top 12% and bottom 20% of the frame, where social apps draw their own controls.
 
 The audit is exported as `auditDeck({ html, stats, manifest, mediaManifest })` for scripts that check a deck before recording it.

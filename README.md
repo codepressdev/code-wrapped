@@ -110,6 +110,10 @@ The `music` command composes an original score for the deck's slide timing and w
 
 The interactive deck plays the same score: `render` inlines it with the engine, and a round speaker button beside pause turns it on (off until tapped, hidden in the video modes). `music --cut deck` prints that score and `render --no-sound` leaves the button out.
 
+### Sharing
+
+The last slide ends with one small line in the deck's own colours: "Make yours" and `github.com/codepressdev/code-wrapped`. `render --no-credit` leaves it out; the audit passes either way. When the deck carries it, `caption.txt` adds the same address. A deck hosted at a web address shows a Share button beside pause that opens the browser's share sheet, or copies the page's address. Opened as a file, or recorded as a video, it has none. The deck sends nothing itself.
+
 ## What is in this repository
 
 | Path                          | What                                                      |

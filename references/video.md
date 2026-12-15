@@ -14,19 +14,19 @@ Options: `--manifest` and `--media-manifest` (default: the files next to `--stat
 
 | File                     | Size      | Post it to                                    | Length                                                                     |
 | ------------------------ | --------- | --------------------------------------------- | -------------------------------------------------------------------------- |
-| `wrapped-9x16.mp4`       | 1080×1920 | Reels, TikTok, YouTube Shorts, Stories        | every slide at its hold time, 90 s at most                                 |
+| `wrapped-9x16.mp4`       | 1080×1920 | Reels, TikTok, YouTube Shorts, Stories        | every slide at its hold time, 60 s at most                                 |
 | `wrapped-9x16-short.mp4` | 1080×1920 | Stories and quick posts                       | 20 s at most: opener, top build, the three biggest numbers, receipt        |
 | `wrapped-4x5.mp4`        | 1080×1350 | X, LinkedIn and Instagram feed posts          | the full cut, the 9:16 stage centred on each slide's own background colour |
 | `cover.png`              | 1080×1920 | the cover or thumbnail frame, where asked for | the opener once its tag has swung in                                       |
-| `caption.txt`            | text      | the post's caption, alt text and hashtags     | the caption fits X's 280 characters with the hashtags                      |
+| `caption.txt`            | text      | the post's caption, alt text and hashtags     | the caption, then the deck's credit address, then hashtags, in 280 chars   |
 
 The names never change. They never include a repo, edition or person's name, so the file name itself cannot leak anything.
 
-When a full deck runs over 90 s, every slide's hold is scaled down by the same factor, and no slide gets less than 2 s. Entrance animations still play at their natural speed; the rest of each slide moves faster so its progress bar fills.
+When a full deck runs over 60 s, every slide's hold is scaled down by the same factor, and no slide gets less than 2 s. Entrance animations still play at their natural speed; the rest of each slide moves faster so its progress bar fills.
 
 ## Encoding
 
-H.264 High profile, `yuv420p`, constant 30 fps, BT.709 colour, a keyframe every 2 s, `+faststart` (the index sits before the media, so a post starts playing at once), and an AAC stereo track at 48 kHz. Video is capped at 4 Mbit/s, which keeps a 90 s cut under 50 MB, below every upload limit of the networks above.
+H.264 High profile, `yuv420p`, constant 30 fps, BT.709 colour, a keyframe every 2 s, `+faststart` (the index sits before the media, so a post starts playing at once), and an AAC stereo track at 48 kHz. Video is capped at 4 Mbit/s, which keeps a 60 s cut well under 50 MB, below every upload limit of the networks above.
 
 No metadata: `-map_metadata -1`, `-fflags +bitexact` (no encoder name), and x264's settings note is removed from the stream. `cover.png` keeps only the chunks it needs to draw, so it has no text, time or EXIF data.
 
@@ -34,7 +34,7 @@ No metadata: `-map_metadata -1`, `-fflags +bitexact` (no encoder name), and x264
 
 Social apps draw their own buttons, captions and profile over a vertical video: roughly the top 12% and the bottom 20% of the frame. The 9:16 cuts record the deck in `video-safe` mode, which keeps every line of text between those bands. The 4:5 feed cut shows the same frames, centred.
 
-The short cut and the cover hide the 16 progress bars, because they show only a few slides. The pause button and tap hints never appear in any video.
+The short cut and the cover hide the 16 progress bars, because they show only a few slides. The pause, sound and Share buttons and tap hints never appear in any video. The last slide's "Make yours" credit sits inside the safe area, above the bottom band.
 
 ## Music
 
@@ -56,7 +56,7 @@ A track the person passes with `--audio` is theirs: it starts at the beginning, 
 `video` repeats the audit before it records anything:
 
 1. It audits the exact bytes of `index.html` it will record, with the same `deck-stats.json`, `redaction_manifest.json` and `media-manifest.json` as `audit`. On any finding it exits 2, names each one, and writes no file. A deck edited after its audit is caught here.
-2. `caption.txt` is built only from words on the slides (the opener's tag, each slide's lead, big number and sentence). It never reads attributes, embedded data or the stats file. The caption, and the same words with every tag removed between them, go through the same leak scan; a finding exits 2 and writes nothing.
+2. `caption.txt` is built only from words on the slides (the opener's tag, each slide's lead, big number and sentence). It never reads attributes, embedded data or the stats file. When the deck carries the credit (`render` adds it unless `--no-credit`), the caption ends with `Make yours: github.com/codepressdev/code-wrapped` before the hashtags; to stay within 280 characters, hashtags are dropped from the end before any words are clipped. The caption, and the same words with every tag removed between them, go through the same leak scan; a finding exits 2 and writes nothing.
 3. The browser loads a private copy of the audited bytes, offline, with every network request blocked. Frosted media stays frosted, because the video is a recording of that page and nothing else.
 4. Files land in `--out` only after every one of them is finished. A failure leaves `--out` as it was.
 

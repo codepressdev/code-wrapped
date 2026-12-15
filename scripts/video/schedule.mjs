@@ -6,7 +6,7 @@
  */
 
 export const DEFAULT_FPS = 30;
-export const FULL_CAP_MS = 90_000;
+export const FULL_CAP_MS = 60_000;
 export const SHORT_CAP_MS = 20_000;
 export const MIN_SLIDE_MS = 2_000;
 /** Entrance animations, count-ups and the receipt print settle by about 2 s of slide time. */
@@ -157,7 +157,7 @@ export function planFrames({ slides, picks, holds, fps = DEFAULT_FPS }) {
   return { fps, frames: frame, durationMs: (frame * 1000) / fps, segments };
 }
 
-/** The full cut (every slide, ≤ 90 s) or the short cut (≤ 20 s). */
+/** The full cut (every slide, ≤ 60 s) or the short cut (≤ 20 s). */
 export function cutPlan(slides, cut, { fps = DEFAULT_FPS } = {}) {
   if (!slides.length) throw new Error("the deck has no slides");
   const picks =

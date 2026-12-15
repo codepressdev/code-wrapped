@@ -9,11 +9,11 @@ How to turn `deck-stats.json` into a deck people finish and share. Read this bef
 3. **Say what it does, not what it is.** "You built a way to refund part of an order" beats "Refunds v2 (partial)". Write for the person's friend, who has never seen the codebase.
 4. **Show it working.** A screenshot in a frame, a 6-second clip, or a replay of the terminal or checks beats a drawing. Use drawings only when there is no media, or the media cannot be shown.
 5. **Numbers are bound, never typed.** Every number comes from `deck-stats.json` through `"number": {"stat": ...}` or `{{path|format}}`. The audit fails a deck whose text and data disagree.
-6. **12 to 16 slides.** Fewer if the year was quiet; never pad with weak stats.
+6. **8 to 12 slides.** At most 3 `build` slides; every other shipped build goes in `more`. Drop a chart slide whose fact another slide already tells (a `week` that repeats the `streak`, a `codebases` with one codebase). Fewer if the year was quiet; never pad with weak stats.
 
 ## The 16 slides
 
-The default order. Skip any slide whose stat is missing, zero or dull (a 2-day streak, one language).
+The default order of every kind there is: a deck uses 8 to 12 of them. Skip any slide whose stat is missing, zero or dull (a 2-day streak, one language), and any whose fact another slide already tells.
 
 Every slide is a developer artifact on one shared system: the theme's dark or light surface with a slow glow in two accent colours, a one-line monospace caption written as a command or a code comment (`$ git tag --list`, `// longest streak`), the big number in a two-stop gradient, then the sentence and the visual. Colours, type and corners come from the person's own product (see [The theme](#the-theme)).
 

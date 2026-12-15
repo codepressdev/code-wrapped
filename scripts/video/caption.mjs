@@ -7,6 +7,12 @@
 /** X's limit for a standard post, the shortest of the big networks. */
 export const CAPTION_MAX = 280;
 export const ALT_TEXT_MAX = 1000;
+/** Where the deck points viewers to make their own: the skill's public home. */
+export const CREDIT_ADDRESS = "github.com/codepressdev/code-wrapped";
+/** The caption's line for a deck that carries the credit. */
+export const CREDIT_LINE = `Make yours: ${CREDIT_ADDRESS}`;
+/** A rendered slide carries the credit when it has the deck's credit line. */
+const CREDIT_SRC = String.raw`<p\b[^>]*\bclass="credit\b[^"]*"[^>]*>[\s\S]*?<\/p>`;
 
 const NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
@@ -60,7 +66,10 @@ function toLines(html, inlineSep) {
  */
 export function slideText(slideHtml) {
   const block = textBlock(slideHtml);
-  const lines = toLines(block ?? withoutCaptionLine(withoutArt(slideHtml)), "");
+  const lines = toLines(
+    block ?? withoutCredit(withoutCaptionLine(withoutArt(slideHtml))),
+    "",
+  );
   return lines.length ? lines : receiptText(slideHtml);
 }
 
@@ -95,6 +104,9 @@ function receiptText(html) {
 const withoutCaptionLine = (html) =>
   html.replace(/<p\b[^>]*\bclass="cap\b[^"]*"[^>]*>[\s\S]*?<\/p>/g, "");
 
+/** The credit line points to the skill; the caption says it once, on its own line. */
+const withoutCredit = (html) => html.replace(new RegExp(CREDIT_SRC, "g"), "");
+
 /** The same words with every tag removed and nothing between them, for the leak scan. */
 export function slideTextJoined(slideHtml) {
   const block = textBlock(slideHtml);
@@ -116,6 +128,11 @@ const sentence = (lines) => {
 /**
  * Builds caption.txt from the slides readSlides() found.
  * Returns { text, caption, altText, hashtags, scanText }.
+ *
+ * The caption is the slides' words, then, when the deck carries the credit,
+ * the line with its address, then the hashtags, in at most CAPTION_MAX
+ * characters. Whole sentences that do not fit are left out; when even the
+ * first does not, hashtags go from the end before any words are clipped.
  */
 export function buildCaption(slides, { year = null } = {}) {
   const lines = slides.map((s) => ({ kind: s.kind, lines: slideText(s.html) }));
@@ -129,23 +146,35 @@ export function buildCaption(slides, { year = null } = {}) {
     "#BuildInPublic",
   ].filter(Boolean);
   const tagLine = hashtags.join(" ");
+  const credit = slides.some((s) =>
+    new RegExp(CREDIT_SRC).test(String(s.html ?? "")),
+  );
+  const creditLine = credit ? CREDIT_LINE : "";
 
   const parts = [
     opener,
     sentence(first("shipped")),
     sentence(first("build")),
   ].filter(Boolean);
-  const room = CAPTION_MAX - tagLine.length - 2;
+  let tags = hashtags.slice();
   let body = "";
-  for (const p of parts) {
-    const next = body ? `${body} ${p}` : p;
-    if (next.length > room) {
-      if (!body) body = clipWords(p, room);
-      break;
+  let room = CAPTION_MAX;
+  for (;;) {
+    const tail = [creditLine, tags.join(" ")].filter(Boolean).join("\n\n");
+    room = CAPTION_MAX - (tail ? tail.length + 2 : 0);
+    body = "";
+    for (const p of parts) {
+      const next = body ? `${body} ${p}` : p;
+      if (next.length > room) break;
+      body = next;
     }
-    body = next;
+    if (body || !parts.length || !tags.length) break;
+    tags = tags.slice(0, -1);
   }
-  const caption = `${body}\n\n${tagLine}`.trim();
+  if (!body && parts.length) body = clipWords(parts[0], room);
+  const caption = [body, creditLine, tags.join(" ")]
+    .filter(Boolean)
+    .join("\n\n");
 
   const slideSummaries = lines
     .map((l, i) => {

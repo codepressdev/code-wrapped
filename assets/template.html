@@ -109,7 +109,8 @@
         background: currentColor;
       }
       .pp,
-      .snd {
+      .snd,
+      .shr {
         position: absolute;
         z-index: 6;
         top: calc(var(--u) * 5.6);
@@ -125,7 +126,8 @@
         cursor: pointer;
       }
       .pp:focus-visible,
-      .snd:focus-visible {
+      .snd:focus-visible,
+      .shr:focus-visible {
         outline: 2px solid currentColor;
         outline-offset: 2px;
       }
@@ -133,10 +135,19 @@
       .snd {
         right: calc(var(--u) * 4.2 + max(44px, calc(var(--u) * 10)));
       }
-      .snd[hidden] {
+      .snd[hidden],
+      .shr[hidden] {
         display: none;
       }
-      .snd svg {
+      /* share sits left of sound, or in its place when the deck has none */
+      .shr {
+        right: calc(var(--u) * 5.8 + 2 * max(44px, calc(var(--u) * 10)));
+      }
+      .shr:has(~ .snd[hidden]) {
+        right: calc(var(--u) * 4.2 + max(44px, calc(var(--u) * 10)));
+      }
+      .snd svg,
+      .shr svg {
         width: 52%;
         height: 52%;
         fill: none;
@@ -230,6 +241,8 @@
       }
       html[data-mode^="video"] .pp,
       html[data-mode^="video"] .snd,
+      html[data-mode^="video"] .shr,
+      html[data-mode^="video"] .copied,
       html[data-mode^="video"] .hint,
       html[data-mode^="video"] .nav {
         display: none;
@@ -1982,6 +1995,55 @@
         color: var(--cap);
         font-weight: 700;
       }
+
+      /* the credit: one line in the slide's own colours, part of its body,
+         so it stays above the video's bottom band and never covers a panel */
+      .credit {
+        flex: none;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        column-gap: 0.6em;
+        font-size: max(11px, calc(var(--u) * 3));
+        line-height: 1.35;
+        color: var(--mut);
+      }
+      .credit b {
+        color: var(--ink);
+        font-weight: 800;
+      }
+      .credit span {
+        font-family: var(--font-mono);
+        overflow-wrap: anywhere;
+      }
+
+      /* "Link copied", after Share copies the deck's address */
+      .copied {
+        position: absolute;
+        z-index: 7;
+        left: 50%;
+        /* below the button row, with a gap */
+        top: calc(var(--u) * 8 + max(44px, calc(var(--u) * 10)));
+        transform: translateX(-50%);
+        max-width: 86%;
+        padding: 0.55em 1em;
+        border-radius: 999px;
+        background: var(--chrome-bg, #000);
+        border: 1px solid color-mix(in srgb, var(--ink, #fff) 22%, transparent);
+        box-shadow: 0 calc(var(--u) * 1.5) calc(var(--u) * 6)
+          rgba(0, 0, 0, 0.28);
+        color: var(--ink, #fff);
+        text-align: center;
+        font-size: max(12px, calc(var(--u) * 3.2));
+        font-weight: 700;
+        overflow-wrap: anywhere;
+        opacity: 0;
+        transition: opacity 0.2s;
+        pointer-events: none;
+      }
+      .copied.on {
+        opacity: 1;
+      }
       .logo {
         display: flex;
         align-items: center;
@@ -2025,6 +2087,19 @@
           <div class="hint l" aria-hidden="true">‹</div>
           <div class="hint r" aria-hidden="true">›</div>
           <button
+            class="shr"
+            id="shr"
+            type="button"
+            aria-label="Share"
+            title="Share"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M12 15V4M7.5 8.5L12 4l4.5 4.5" />
+              <path d="M5 12v7a1 1 0 001 1h12a1 1 0 001-1v-7" />
+            </svg>
+          </button>
+          <button
             class="snd"
             id="snd"
             type="button"
@@ -2042,6 +2117,12 @@
               />
             </svg>
           </button>
+          <div
+            class="copied"
+            id="copied"
+            role="status"
+            aria-live="polite"
+          ></div>
           <button class="pp" id="pp" type="button" aria-label="Pause">
             <i><b></b><b></b></i>
           </button>
@@ -2390,6 +2471,60 @@
         });
         document.addEventListener("visibilitychange", sound.sync);
 
+        // ---- share: only for a deck served from a web address. It opens the
+        // browser's share sheet for this page, or copies its address; the deck
+        // itself sends nothing.
+        const shr = document.getElementById("shr");
+        const copiedEl = document.getElementById("copied");
+        const served =
+          location.protocol === "http:" || location.protocol === "https:";
+        const shareShown = () =>
+          served && !root.dataset.mode.startsWith("video");
+        shr.hidden = !shareShown();
+        let copiedTimer = 0;
+        function note(text, ms) {
+          copiedEl.textContent = text;
+          copiedEl.classList.add("on");
+          clearTimeout(copiedTimer);
+          copiedTimer = setTimeout(() => copiedEl.classList.remove("on"), ms);
+        }
+        function copyByHand(url) {
+          const box = document.createElement("textarea");
+          box.value = url;
+          box.setAttribute("readonly", "");
+          box.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+          document.body.appendChild(box);
+          box.select();
+          let done = false;
+          try {
+            done = document.execCommand("copy");
+          } catch (e) {
+            done = false;
+          }
+          box.remove();
+          return done;
+        }
+        function copyLink(url) {
+          const fallback = () =>
+            copyByHand(url)
+              ? note("Link copied", 2000)
+              : note("Copy this page's address to share it", 5000);
+          if (navigator.clipboard && navigator.clipboard.writeText)
+            navigator.clipboard
+              .writeText(url)
+              .then(() => note("Link copied", 2000), fallback);
+          else fallback();
+        }
+        shr.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const url = location.href;
+          if (typeof navigator.share === "function")
+            navigator.share({ title: document.title, url }).catch((err) => {
+              if (!err || err.name !== "AbortError") copyLink(url);
+            });
+          else copyLink(url);
+        });
+
         // ---- number formats (kept in step with the CLI's formatStat)
         const hour = (h) => {
           h = ((Math.round(h) % 24) + 24) % 24;
@@ -2622,7 +2757,7 @@
         });
         addEventListener("keydown", (e) => {
           if (
-            (e.target === pp || e.target === snd) &&
+            (e.target === pp || e.target === snd || e.target === shr) &&
             (e.key === " " || e.key === "Enter")
           )
             return;
@@ -2644,6 +2779,8 @@
           root.dataset.mode = mode;
           if (mode.startsWith("video")) sound.off();
           snd.hidden = !sound.available || mode.startsWith("video");
+          shr.hidden = !shareShown();
+          if (mode.startsWith("video")) copiedEl.classList.remove("on");
           slides.forEach(fit);
         }
         function seek(i, ms) {
