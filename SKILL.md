@@ -8,10 +8,10 @@ user_invocable: true
 
 Turn a year of commits and merged pull requests into a story the person wants to share: a phone-shaped, tap-through deck of full-bleed slides. **Shipped work comes first.** Each thing they built gets its own slide, told as what it lets people do, shown with a screenshot, a short clip or a replay of it working. The numbers (streaks, busiest week, peak hour, languages, agents) come after and stay short.
 
-Everything runs on this machine. Raw data never leaves it, and only the final `index.html` is meant to be shared.
+Everything runs on this machine. Raw data never leaves it. What the person shares are the videos and the deck.
 
 ```
-discover → collect → sanitize → media → (write stories.json) → render → audit → (video)
+discover → collect → sanitize → media → (write stories.json) → render → audit → video
 ```
 
 All commands live in one script with no dependencies (Node 24 or newer):
@@ -20,6 +20,16 @@ All commands live in one script with no dependencies (Node 24 or newer):
 W="<this skill's folder>/scripts/code_wrapped.mjs"
 node "$W" help
 ```
+
+### Run it from the link
+
+If you have only this file (the person gave you the GitHub link), get the whole skill into a temporary folder first. With git:
+
+```bash
+git clone --depth 1 https://github.com/codepressdev/code-wrapped "<tmp>/code-wrapped"
+```
+
+`<tmp>` is the system's temporary folder: `$TMPDIR` (or `/tmp`) on macOS and Linux, `$env:TEMP` in PowerShell on Windows. Where git is missing, download `https://github.com/codepressdev/code-wrapped/archive/refs/heads/main.zip` into it and unpack it (`curl -L -o` and `unzip` on macOS and Linux, `Invoke-WebRequest` and `Expand-Archive` on Windows); the folder inside is `code-wrapped-main`. Then set `W` to that folder's `scripts/code_wrapped.mjs` and follow the steps below. Nothing else is installed.
 
 ## 1. Ask, then discover
 
@@ -181,16 +191,20 @@ node "$W" audit --html ./wrapped-dist/index.html \
 
 On exit 2, fix the cause (usually your copy) and re-render. Never edit the manifest to make a finding go away.
 
-## 6. Make the video (when they want to post it)
+## 6. Make the videos
 
-If the person wants to post their wrap on social apps, record the audited deck as videos. Read `references/video.md` first.
+Every run ends with the videos: once `audit` passes, record the deck with the default cuts, without waiting to be asked. Read `references/video.md` first.
 
 ```bash
 node "$W" video --html ./wrapped-dist/index.html \
   --stats ./wrapped-run/editions/all/deck-stats.json --out ./wrapped-social
 ```
 
-It writes `wrapped-9x16.mp4` (Reels, TikTok, Shorts, Stories), `wrapped-9x16-short.mp4` (a 20 s cut), `wrapped-4x5.mp4` (X, LinkedIn and Instagram feed), `cover.png` and `caption.txt`. It audits the deck again first and refuses (exit 2) on any finding, including one only the caption would put together. Without Chrome, Chromium or Edge, or without ffmpeg, it exits 3 and says what to install. Each cut carries an original score composed for it (no licence to check); `--mood`, `--seed` or `--score` change it, `--no-music` writes silent files, and `--audio <file>` replaces it with a track the person gave you and has the right to post.
+Recording takes a few minutes. Before you start it, tell the person the deck is ready (with its path) and that the videos are recording.
+
+It writes `wrapped-9x16.mp4` (Reels, TikTok, Shorts, Stories), `wrapped-9x16-short.mp4` (a 20 s cut), `wrapped-4x5.mp4` (X, LinkedIn and Instagram feed), `cover.png` and `caption.txt`. It audits the deck again first and refuses (exit 2) on any finding, including one only the caption would put together: fix the copy, re-render and record again. Each cut carries an original score composed for it (no licence to check); `--mood`, `--seed` or `--score` change it, `--no-music` writes silent files, and `--audio <file>` replaces it with a track the person gave you and has the right to post.
+
+Without Chrome, Chromium or Edge, or without ffmpeg, it exits 3, writes nothing and prints what to install on this OS. Then hand over the deck anyway (step 7), quote the install command it printed, and end by asking whether you should run that command now and record the videos. The deck never waits on the videos.
 
 Watch the files before handing them over. Never upload or post them unless the person asks.
 
@@ -200,12 +214,19 @@ Watch the files before handing them over. Never upload or post them unless the p
 
 ## 7. Hand over
 
-Give the person the path to `index.html`, say which edition it is and what privacy each group had, and tell them:
+Lead with the videos, in this order, each with its path:
+
+1. `wrapped-9x16.mp4`, the one to post (Reels, TikTok, Shorts, Stories). Say it has an original soundtrack composed for it.
+2. `wrapped-9x16-short.mp4`, the 20-second cut.
+3. `wrapped-4x5.mp4`, for X, LinkedIn and Instagram feed posts.
+4. `caption.txt` (the caption, alt text and hashtags) and `cover.png` (the cover frame).
+
+Then give the path to `index.html`, say which edition it is and what privacy each group had, and tell them:
 
 - tap the right or left side (or press the arrow keys or Space) to move, hold to pause, press `k` to pause or play;
 - the round speaker button beside pause turns on the deck's original music; it is off until tapped (`render --no-sound` leaves it out);
 - the file works offline and can be hosted anywhere as a static page;
-- only `index.html` and `favicon.svg` (and, if they made them, the files from `video`) are meant to be shared: `raw_context.json`, `stats-export.json`, `.collect-cache/`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done.
+- only the files from `video`, `index.html` and `favicon.svg` are meant to be shared: `raw_context.json`, `stats-export.json`, `.collect-cache/`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done.
 
 ## For video export
 

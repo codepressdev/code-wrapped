@@ -8,9 +8,19 @@ Code Wrapped is an agent skill that turns your year of commits and merged pull r
 
 <p align="center"><sub>The 20-second cut, recorded by the <code>video</code> command from the self-test's made-up 2026. Its opener is the built-in year in pixels; your agent draws one of its own for you.</sub></p>
 
-Everything runs on your machine. Raw data never leaves it; only the final deck (and the videos, if you make them) are meant to be shared.
+Everything runs on your machine. Raw data never leaves it; only the videos and the final deck are meant to be shared.
 
 ## Install
+
+Paste this into any coding agent (Claude Code, Codex, or another one that can run commands):
+
+```text
+Use the skill at https://github.com/codepressdev/code-wrapped to make my Code Wrapped for this year.
+```
+
+The agent fetches the skill into a temporary folder and runs it. You get the videos, with their original soundtrack, and the deck.
+
+### Or install it as a skill
 
 Code Wrapped is a folder with a `SKILL.md`. Put it where your agent looks for skills.
 
@@ -44,10 +54,10 @@ Without the optional tools the deck still renders, with drawn visuals, and still
 ## How it works
 
 ```
-discover → collect → sanitize → media → (write stories.json) → render → audit → (video)
+discover → collect → sanitize → media → (write stories.json) → render → audit → video
 ```
 
-Your agent runs these steps for you and asks what it cannot find out: which year, and how private each group of repositories is. It also draws your deck's opener in your style, from your own year and the brand of what you built. You can also run the script yourself:
+Your agent runs these steps for you, ending with the videos, and asks what it cannot find out: which year, and how private each group of repositories is. It also draws your deck's opener in your style, from your own year and the brand of what you built. You can also run the script yourself:
 
 ```bash
 node scripts/code_wrapped.mjs help

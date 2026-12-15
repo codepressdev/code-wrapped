@@ -1,6 +1,6 @@
 # Code Wrapped video export
 
-`video` turns an audited deck into files to post on social apps. Everything stays on this machine: the agent never uploads, posts or shares them unless the person asks it to.
+`video` turns an audited deck into files to post on social apps. Recording is the default last step of every run: once `audit` passes, the agent records the default cuts without being asked and hands over `wrapped-9x16.mp4` first. Everything stays on this machine: the agent never uploads, posts or shares them unless the person asks it to.
 
 ```bash
 node "$W" video --html ./wrapped-dist/index.html \
