@@ -1282,12 +1282,191 @@ export function createFixtureSource(fixture, baseDir = process.cwd()) {
   };
 }
 
+/** What a Code Wrapped stats export file says it is (references/stats-export.md). */
+export const STATS_EXPORT_KIND = "code-wrapped-stats-export";
+export const STATS_EXPORT_VERSION = 1;
+/** An export whose data runs through a time older than this is called stale. */
+export const STATS_EXPORT_STALE_MS = 24 * 60 * 60 * 1000;
+
+const isTimestamp = (value) =>
+  typeof value === "string" &&
+  /^\d{4}-\d{2}-\d{2}/.test(value) &&
+  !Number.isNaN(Date.parse(value));
+
+/**
+ * A GitHub source answered from a Code Wrapped stats export v1 file (see
+ * references/stats-export.md), with the same interface as the gh and fixture
+ * sources. viewer, contributions, repo, pulls and releases read only the
+ * file: no gh call. pullHtml, releaseHtml and download (used by `media` for
+ * a build's screenshots) go to GitHub through `ghSource()`, built on first
+ * use. A repo whose visibility the store does not know (isPrivate null) is
+ * treated as private. `coverage` says which dates the store holds.
+ */
+export function createStatsExportSource(file, { ghSource = null } = {}) {
+  const where = typeof file === "string" ? file : "the stats export";
+  const data = typeof file === "string" ? readJson(file) : file;
+  if (data?.kind !== STATS_EXPORT_KIND)
+    throw new WrappedError(
+      `${where} is not a Code Wrapped stats export: its kind is ${JSON.stringify(data?.kind ?? null)}, not "${STATS_EXPORT_KIND}". Write it with export_github_stats_for_wrapped, or collect with --gh instead.`,
+    );
+  if (data.version !== STATS_EXPORT_VERSION)
+    throw new WrappedError(
+      `${where} is a stats export version ${JSON.stringify(data.version ?? null)}; this skill reads version ${STATS_EXPORT_VERSION}. Update the skill or write the export again, or collect with --gh instead.`,
+    );
+  const login = data.viewer?.login;
+  if (typeof login !== "string" || !login)
+    throw new WrappedError(`${where} has no viewer.login.`);
+  const coverage = data.coverage ?? {};
+  if (!isTimestamp(coverage.from) || !isTimestamp(coverage.through))
+    throw new WrappedError(
+      `${where} needs coverage.from and coverage.through as ISO dates.`,
+    );
+  const repos = (data.repos ?? [])
+    .filter((r) => typeof r?.nameWithOwner === "string")
+    .map((r) => ({
+      nameWithOwner: r.nameWithOwner,
+      // Unknown visibility is private: generalized by default, never "public".
+      isPrivate: r.isPrivate !== false,
+      visibility_unknown: r.isPrivate !== true && r.isPrivate !== false,
+      owner: r.owner?.login ?? r.nameWithOwner.split("/")[0],
+      primaryLanguage: r.primaryLanguage?.name ?? null,
+    }));
+  const lc = (o) =>
+    new Map(
+      Object.entries(o ?? {}).map(([k, v]) => [
+        k.toLowerCase(),
+        Array.isArray(v) ? v : [],
+      ]),
+    );
+  const pulls = lc(data.pulls);
+  const releases = lc(data.releases);
+  const repoBySlug = new Map(
+    repos.map((r) => [r.nameWithOwner.toLowerCase(), r]),
+  );
+  // A PR in the shape the gh source gives: each commit's authors are its
+  // logins, then its Co-authored-by trailers (where agents come from).
+  const toPull = (p) => ({
+    number: p.number,
+    title: p.title ?? "",
+    body: "",
+    mergedAt: p.mergedAt,
+    headRefName: p.headRefName ?? "",
+    author: p.author?.login ? { login: p.author.login } : { login },
+    mergedBy: p.mergedBy?.login ? { login: p.mergedBy.login } : null,
+    labels: (p.labels ?? [])
+      .filter((l) => l?.name)
+      .map((l) => ({ name: l.name })),
+    milestone: p.milestone?.title ? { title: p.milestone.title } : null,
+    files: (p.files ?? []).filter((f) => f?.path),
+    commits: (p.commits ?? []).map((c) => ({
+      oid: c.oid,
+      messageHeadline: c.messageHeadline ?? "",
+      messageBody: c.messageBody ?? "",
+      authoredDate: c.authoredDate ?? p.mergedAt,
+      authors: [
+        ...(c.authors ?? []).map((a) => ({
+          email: "",
+          name: "",
+          login: a?.login ?? null,
+        })),
+        ...parseCoAuthors(c.messageBody).map((ca) => ({
+          email: ca.email,
+          name: ca.name,
+          login: noreplyLogin(ca.email),
+        })),
+      ],
+    })),
+  });
+  let gh = null;
+  const github = () => {
+    gh ??= ghSource ? ghSource() : createGhCliSource();
+    return gh;
+  };
+  return {
+    kind: "stats-export",
+    coverage: {
+      from: coverage.from,
+      through: coverage.through,
+      prs: Number(coverage.prs ?? 0),
+      prs_with_detail: Number(coverage.prs_with_detail ?? 0),
+    },
+    viewer: () => ({ login }),
+    // Repos with a pull request merged in `year`, as the gh source lists
+    // the repos you contributed to that year.
+    contributions(year) {
+      return repos
+        .map((r) => ({
+          ...r,
+          contributions: (
+            pulls.get(r.nameWithOwner.toLowerCase()) ?? []
+          ).filter((p) => String(p?.mergedAt ?? "").startsWith(`${year}-`))
+            .length,
+        }))
+        .filter((r) => r.contributions > 0);
+    },
+    repo: (slug) => repoBySlug.get(String(slug).toLowerCase()) ?? null,
+    pulls: (slug, { since, until }) =>
+      (pulls.get(slug.toLowerCase()) ?? [])
+        .filter(
+          (p) =>
+            p?.mergedAt &&
+            p.mergedAt.slice(0, 10) >= since &&
+            p.mergedAt.slice(0, 10) <= until,
+        )
+        .map(toPull),
+    releases: (slug) =>
+      (releases.get(slug.toLowerCase()) ?? []).filter(
+        (r) => r?.tagName && r.publishedAt,
+      ),
+    pullHtml: (slug, number) => github().pullHtml(slug, number),
+    releaseHtml: (slug, tag) => github().releaseHtml(slug, tag),
+    download: (url) => github().download(url),
+  };
+}
+
+/**
+ * A stats export covers the signed-in account only: --author handles other
+ * than its viewer cannot be answered from it. Emails stay allowed (they
+ * match commits in local clones under --dirs).
+ */
+function checkExportAuthors(authors, login) {
+  const others = authors
+    .filter((a) => !a.includes("@"))
+    .map((a) => a.replace(/^@/, ""))
+    .filter((a) => a.toLowerCase() !== login.toLowerCase());
+  if (others.length)
+    throw new WrappedError(
+      `--author ${others.join(", ")}: a stats export covers only the signed-in account (${login}). Drop the other handles, or collect their work with --gh.`,
+    );
+}
+
+/**
+ * The year the store starts in, from coverage.from as written (its own
+ * date, not shifted into --timezone, since the export is cut at local
+ * midnight).
+ */
+const coverageYear = (from) => Number(String(from).slice(0, 4));
+
 /**
  * The GitHub source a command asked for. With `runDir`, gh answers are saved
  * under <runDir>/.collect-cache so a re-run resumes; --fresh empties it first.
  */
 function sourceFromOptions(options, deps, { runDir = null } = {}) {
   if (deps.ghSource) return deps.ghSource;
+  if (options["stats-export"]) {
+    if (options.gh || options["gh-fixture"])
+      throw new WrappedError(
+        "--stats-export reads GitHub data from the export file: use it without --gh or --gh-fixture.",
+      );
+    const file = path.resolve(String(options["stats-export"]));
+    const source = createStatsExportSource(file, {
+      // Media only, and never cached: signed media links expire.
+      ghSource: () =>
+        createGhCliSource(deps.runGh, { log: deps.log, ...deps.ghRetry }),
+    });
+    checkExportAuthors(parseCsv(options.author), source.viewer().login);
+    return source;
+  }
   if (options["gh-fixture"]) {
     const file = path.resolve(String(options["gh-fixture"]));
     return createFixtureSource(readJson(file), path.dirname(file));
@@ -1591,13 +1770,40 @@ export function collect(options = {}, deps = {}) {
   const year = Number(options.year ?? now.getFullYear());
   if (!Number.isInteger(year) || year < 2000 || year > 2100)
     throw new WrappedError(`Bad --year ${options.year}`);
-  const firstYear = year - 3;
+  const log = deps.log ?? ((line) => process.stderr.write(`${line}\n`));
   const timezone =
     options.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const zone = makeZoner(timezone);
   const authors = parseCsv(options.author);
   const source = sourceFromOptions(options, deps, { runDir: options.out });
   const viewerLogin = source ? (source.viewer()?.login ?? null) : null;
+  // Three earlier years for the year-to-date comparison, but none the
+  // source never collected: those are "not collected", never zero.
+  let firstYear = year - 3;
+  const coverage = source?.coverage ?? null;
+  if (coverage) {
+    const fromYear = coverageYear(coverage.from);
+    if (fromYear > year)
+      throw new WrappedError(
+        `The stats export starts on ${coverage.from.slice(0, 10)}, after ${year}: it holds nothing from that year. Collect ${year} with --gh, or write the export again once the store covers it.`,
+      );
+    if (fromYear > firstYear) firstYear = fromYear;
+    if (coverage.from.slice(5, 10) !== "01-01")
+      log(
+        `warning: the stats export starts on ${coverage.from.slice(0, 10)}, so ${fromYear} counts only from then and its totals are low.`,
+      );
+    if (coverage.prs_with_detail < coverage.prs)
+      log(
+        `warning: ${coverage.prs - coverage.prs_with_detail} of ${coverage.prs} pull requests in the stats export have no detail (branch, labels, files): builds group them by title only, and languages leave them out.`,
+      );
+    const age = now.getTime() - Date.parse(coverage.through);
+    if (age > STATS_EXPORT_STALE_MS)
+      log(
+        `warning: the stats export's data runs through ${coverage.through} (${Math.floor(age / 3600000)} h ago): anything merged since is missing. Sync the stats and write the export again for a fresh count.`,
+      );
+  }
+  const yearsNotCollected = [];
+  for (let y = year - 3; y < firstYear; y += 1) yearsNotCollected.push(y);
   const groups = (
     Array.isArray(options.group)
       ? options.group
@@ -1680,7 +1886,17 @@ export function collect(options = {}, deps = {}) {
     throw new WrappedError(
       "No repositories: pass --dirs, --repos with --gh, or --gh.",
     );
-  resolveGroups(groups, [...repos.values()], deps.log);
+  resolveGroups(groups, [...repos.values()], log);
+  const unknown =
+    source?.kind === "stats-export"
+      ? [...repos.values()].filter(
+          (r) => source.repo(r.slug)?.visibility_unknown,
+        )
+      : [];
+  if (unknown.length)
+    log(
+      `${unknown.length} repo(s) in the stats export have no known visibility: treated as private, so generalized unless a --group says otherwise.`,
+    );
 
   const identity = buildIdentity({
     authors,
@@ -1859,6 +2075,8 @@ export function collect(options = {}, deps = {}) {
     local_only: true,
     year,
     first_year: firstYear,
+    // Earlier years the source holds nothing for: shown as not collected.
+    years_not_collected: yearsNotCollected,
     cutoff,
     timezone,
     generated_at: now.toISOString(),
@@ -2200,8 +2418,10 @@ export function computeEditionStats(raw, edition) {
   const years = Object.keys(byYear).map(Number);
   while (years.length > 1 && byYear[years[0]] === 0)
     delete byYear[years.shift()];
+  // Years the source never collected: no count, so nothing compares to them.
+  const notCollected = (raw.years_not_collected ?? []).filter((y) => y < Y);
   const current = byYear[Y] ?? 0;
-  const previous = byYear[Y - 1] ?? 0;
+  const previous = notCollected.includes(Y - 1) ? null : (byYear[Y - 1] ?? 0);
   const cutoffDoy = dayOfYear(Y, cm, cd);
 
   // Calendar, streak, weekday, week, hour.
@@ -2342,9 +2562,11 @@ export function computeEditionStats(raw, edition) {
     ytd: {
       cutoff: raw.cutoff,
       by_year: byYear,
+      not_collected: notCollected,
       current,
       previous,
-      pace: previous > 0 ? round1(current / previous) : null,
+      pace:
+        previous !== null && previous > 0 ? round1(current / previous) : null,
       days_to_go: daysInYear(Y) - 1 - cutoffDoy,
     },
     releases: {
@@ -3139,12 +3361,28 @@ function parcelsArt(n) {
 function yearBarsArt(ctx, ink) {
   const byYear = ctx.stats.ytd.by_year;
   const years = Object.keys(byYear).sort();
+  // Years before the data starts: an empty dashed slot, never a zero bar.
+  const missing = (ctx.stats.ytd.not_collected ?? [])
+    .map(String)
+    .filter((y) => !(y in byYear))
+    .sort();
   const max = Math.max(1, ...years.map((y) => byYear[y]));
   const W = 70;
-  const width = years.length * W + 20;
+  const width = (missing.length + years.length) * W + 20;
   const H = 240;
-  const bars = years
+  const gaps = missing
     .map((y, i) => {
+      const x = 10 + i * W + 8;
+      const mid = x + (W - 16) / 2;
+      return `<rect x="${x}" y="${H - 26 - 54}" width="${W - 16}" height="54" rx="7" fill="none" stroke="${ink}" stroke-width="2" stroke-dasharray="5 4" opacity="0.4"/>
+        <text x="${mid}" y="${H - 26 - 31}" text-anchor="middle" font-size="11" font-weight="700" fill="${ink}" opacity="0.6">not</text>
+        <text x="${mid}" y="${H - 26 - 17}" text-anchor="middle" font-size="11" font-weight="700" fill="${ink}" opacity="0.6">collected</text>
+        <text x="${mid}" y="${H - 6}" text-anchor="middle" font-size="14" font-weight="700" fill="${ink}" opacity="0.4">’${y.slice(2)}</text>`;
+    })
+    .join("");
+  const bars = years
+    .map((y, j) => {
+      const i = missing.length + j;
       const cur = Number(y) === ctx.stats.year;
       const h = Math.max(4, (byYear[y] / max) * (H - 60));
       const x = 10 + i * W + 8;
@@ -3156,7 +3394,7 @@ function yearBarsArt(ctx, ink) {
         <text x="${x + (W - 16) / 2}" y="${H - 6}" text-anchor="middle" font-size="14" font-weight="${cur ? 900 : 700}" fill="${ink}" opacity="${cur ? 1 : 0.6}">’${y.slice(2)}</text>`;
     })
     .join("");
-  return svgArt(`0 0 ${width} ${H}`, bars, "bottom");
+  return svgArt(`0 0 ${width} ${H}`, gaps + bars, "bottom");
 }
 
 function tagsArt(stats) {
@@ -5813,13 +6051,13 @@ export function parseArgs(argv) {
 
 export const USAGE = `code_wrapped.mjs <command> [options]
 
-  discover  [--dirs a,b] [--gh] [--orgs x,y] [--year YYYY] [--json] [--out <run-dir> [--fresh]]
+  discover  [--dirs a,b] [--gh | --stats-export f.json] [--orgs x,y] [--year YYYY] [--json] [--out <run-dir> [--fresh]]
   collect   --out <run-dir> [--year YYYY] [--cutoff MM-DD] [--dirs a,b] [--repos o/r,..]
-            [--gh | --gh-fixture f.json] [--fresh] [--author emails,handles] [--timezone tz]
+            [--gh | --gh-fixture f.json | --stats-export f.json] [--fresh] [--author emails,handles] [--timezone tz]
             [--group name=selector[:full|generalized|metrics-only]]... [--default-privacy mode]
             [--redact-terms a,b]
   sanitize  --run-dir <dir> [--split-by-group]
-  media     --run-dir <dir> [--max-per-build 3] [--approve id,id] [--gh-fixture f.json]
+  media     --run-dir <dir> [--max-per-build 3] [--approve id,id] [--gh-fixture f.json | --stats-export f.json]
   render    --stats <deck-stats.json> --out <dist> [--stories stories.json] [--name N] [--year YYYY] [--no-sound]
   audit     --html <index.html> --stats <deck-stats.json> [--manifest m.json] [--json]
   video     --html <index.html> --stats <deck-stats.json> --out <dir> [--manifest m.json]

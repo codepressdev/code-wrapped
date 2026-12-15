@@ -46,6 +46,8 @@ If the person wants a public post and a private version, plan **editions** with 
 
 ## 2. Collect and sanitize
 
+**Where the GitHub data comes from.** If your tools include `export_github_stats_for_wrapped` (a terminal that already keeps your GitHub stats), call it first with `{year, path: "<run>/stats-export.json"}`, then pass `--stats-export <run>/stats-export.json` to `collect` (and to `discover` and `media`) instead of `--gh`. `collect` then makes no GitHub calls at all, and only `media` fetches screenshots. Otherwise use `--gh`, as below. `--repos`, `--group`, `--dirs` and the privacy modes work the same with either. Read `references/stats-export.md` for the file format and what `collect` warns about: years before the store starts are shown as "not collected" (never as zero), a store last synced over a day ago misses newer work, and the export holds only the signed-in account, so `--author` may name no other handle. The export is raw data like `raw_context.json`: it stays on this machine.
+
 ```bash
 node "$W" collect --out ./wrapped-run --year 2026 \
   --dirs ~/code/rocket,~/work --gh \
@@ -182,7 +184,7 @@ Give the person the path to `index.html`, say which edition it is and what priva
 - tap the right or left side (or press the arrow keys or Space) to move, hold to pause, press `k` to pause or play;
 - the round speaker button beside pause turns on the deck's original music; it is off until tapped (`render --no-sound` leaves it out);
 - the file works offline and can be hosted anywhere as a static page;
-- only `index.html` and `favicon.svg` (and, if they made them, the files from `video`) are meant to be shared: `raw_context.json`, `.collect-cache/`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done.
+- only `index.html` and `favicon.svg` (and, if they made them, the files from `video`) are meant to be shared: `raw_context.json`, `stats-export.json`, `.collect-cache/`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done.
 
 ## For video export
 

@@ -33,6 +33,8 @@ The default order. Skip any slide whose stat is missing, zero or dull (a 2-day s
 | 15  | `codebases`    | How many codebases, and where most of it went.                   | `totals.codebases`, `where.top_label`      | orbits                            |
 | 16  | `receipt`      | Everything on one receipt: the screenshot people post.           | all of the above                           | printed receipt                   |
 
+Years in `ytd.not_collected` were never collected (a stats export that starts later). The bars draw them as "not collected". Never call them zero or compare against them: `ytd.previous` and `ytd.pace` are null when last year is one of them.
+
 Use `custom` for anything else (a milestone, a launch). It takes `lead`, `number`, `sentence` and an `html` visual.
 
 ## Telling a build as a story

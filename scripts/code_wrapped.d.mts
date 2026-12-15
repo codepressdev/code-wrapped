@@ -168,6 +168,8 @@ export interface RawContext {
   local_only: true;
   year: number;
   first_year: number;
+  /** Earlier years the source holds nothing for (a stats export that starts later). */
+  years_not_collected: number[];
   cutoff: string;
   timezone: string;
   generated_at: string;
@@ -238,8 +240,11 @@ export interface DeckStats {
   ytd: {
     cutoff: string;
     by_year: Record<string, number>;
+    /** Years never collected: drawn as "not collected", never compared against. */
+    not_collected: number[];
     current: number;
-    previous: number;
+    /** null when last year was not collected. */
+    previous: number | null;
     pace: number | null;
     days_to_go: number;
   };
@@ -511,6 +516,27 @@ export declare function createFixtureSource(
   fixture: Record<string, unknown>,
   baseDir?: string,
 ): GhSource;
+export declare const STATS_EXPORT_KIND: "code-wrapped-stats-export";
+export declare const STATS_EXPORT_VERSION: 1;
+export declare const STATS_EXPORT_STALE_MS: number;
+export interface StatsExportSource extends GhSource {
+  kind: "stats-export";
+  coverage: {
+    from: string;
+    through: string;
+    prs: number;
+    prs_with_detail: number;
+  };
+}
+/**
+ * A source answered from a Code Wrapped stats export v1 file (or its parsed
+ * object). Only pullHtml, releaseHtml and download reach GitHub, through
+ * `ghSource()` built on first use.
+ */
+export declare function createStatsExportSource(
+  file: string | Record<string, unknown>,
+  options?: { ghSource?: (() => GhSource) | null },
+): StatsExportSource;
 export declare function discover(
   options?: CliOptions,
   deps?: Deps,
