@@ -16,6 +16,8 @@
  *   audit     number parity, media gate and confidentiality leak scan
  *   video     re-audit a deck and record it as MP4s, a cover and a caption
  *             to post (helpers in scripts/video/)
+ *   publish   re-audit a deck and put it, with its cuts and cover, online at
+ *             one guest link (helpers in scripts/publish/)
  *
  * git, gh, ffmpeg and the browser always run with argument arrays, never a shell.
  */
@@ -48,6 +50,15 @@ import {
   writeWav,
 } from "./music/index.mjs";
 import { recordCut, spawnEncoder, stripPngMetadata } from "./video/record.mjs";
+import { GuestApiError, guestSitesClient } from "./publish/guest-sites.mjs";
+import {
+  checkOrigin,
+  HOSTED_COVER_FILE,
+  HOSTED_VIDEO_FILES,
+  hostedDeckHtml,
+  siteArchives,
+} from "./publish/site.mjs";
+import { HOSTED_FILE_MAX_BYTES, makeWebCopy } from "./publish/web-copy.mjs";
 import {
   COVER_AT_MS,
   cutCapMs,
@@ -81,6 +92,27 @@ export {
   toolGuidance,
 } from "./video/chrome.mjs";
 export { audioLengthMs, encodeArgs } from "./video/ffmpeg.mjs";
+export {
+  GuestApiError,
+  guestSitesClient,
+  MAX_PARTS,
+  PART_BYTES,
+} from "./publish/guest-sites.mjs";
+export {
+  HOSTED_COVER_FILE,
+  HOSTED_VIDEO_FILES,
+  hostedDeckHtml,
+  siteArchives,
+} from "./publish/site.mjs";
+export {
+  HOSTED_FILE_MAX_BYTES,
+  makeWebCopy,
+  parseDuration,
+  WEB_COPY_TARGET_BYTES,
+  webCopyArgs,
+  webCopyVideoKbps,
+} from "./publish/web-copy.mjs";
+export { readStoredZip, storedZip } from "./publish/zip.mjs";
 export {
   frameList,
   recordCut,
@@ -6145,6 +6177,8 @@ const URL_ATTRS = new Set([
   "data",
   "background",
 ]);
+/** The <meta> keys that may name the hosted copy's cover image. */
+const PREVIEW_IMAGE_KEYS = new Set(["og:image", "twitter:image"]);
 const DATA_URI_RE = /data:[a-z0-9.+/-]*(?:;[a-z0-9=.+-]+)*,[a-z0-9+/=%._~-]*/gi;
 
 function parseAttrs(text) {
@@ -6366,6 +6400,7 @@ export function auditDeck({
   manifest = null,
   mediaManifest = null,
   sizeCapBytes = DEFAULT_SIZE_CAP_BYTES,
+  publishOrigin = null,
 }) {
   checkRedactionManifest(manifest, stats);
   const findings = [];
@@ -6421,6 +6456,51 @@ export function auditDeck({
         where: `<${a.tag} ${a.name}>`,
         match: a.value.slice(0, 60),
         detail: "javascript: URL",
+      });
+  }
+  // A <meta> that names an address: only the hosted copy's preview image,
+  // and only at the address `publish` uploads its cover to.
+  const allowedImage = publishOrigin
+    ? `${publishOrigin}/${HOSTED_COVER_FILE}`
+    : null;
+  const isAllowedImage = (el) => {
+    const get = (n) => el.attrs.find((a) => a.name === n)?.value;
+    return (
+      el.tag === "meta" &&
+      allowedImage !== null &&
+      PREVIEW_IMAGE_KEYS.has(get("property") ?? get("name") ?? "") &&
+      get("content") === allowedImage
+    );
+  };
+  for (const el of doc.elements) {
+    if (el.tag !== "meta" || isAllowedImage(el)) continue;
+    const content = el.attrs.find((a) => a.name === "content")?.value ?? "";
+    if (/(?:^|[\s,;=])(?:https?:)?\/\/[a-z0-9-]+\.[a-z]/i.test(content))
+      findings.push({
+        check: "offline",
+        rule: "external-resource",
+        where: "<meta content>",
+        match: content.slice(0, 120),
+        detail: "names a web address",
+      });
+  }
+  // data-videos: only the hosted cuts' fixed names, each once.
+  for (const el of doc.elements) {
+    const value = el.attrs.find((a) => a.name === "data-videos")?.value;
+    if (value === undefined) continue;
+    const names = value.trim().split(/\s+/).filter(Boolean);
+    if (
+      el.tag !== "html" ||
+      !names.length ||
+      new Set(names).size !== names.length ||
+      names.some((n) => !HOSTED_VIDEO_FILES.includes(n))
+    )
+      findings.push({
+        check: "structure",
+        rule: "data-videos",
+        where: `<${el.tag} data-videos>`,
+        match: value.slice(0, 120),
+        detail: `only <html data-videos> naming ${HOSTED_VIDEO_FILES.join(", ")}`,
       });
   }
   const cssSources = [
@@ -6653,8 +6733,14 @@ export function auditDeck({
     for (const c of doc.comments)
       findings.push(...scan(c, { where: "comment" }));
     for (const a of doc.attrs) {
+      // The allowed preview image's origin is the site's own address, a
+      // random host name that can look like a commit SHA: scan its path.
+      const value =
+        a.tag === "meta" && a.name === "content" && a.value === allowedImage
+          ? `/${HOSTED_COVER_FILE}`
+          : a.value;
       findings.push(
-        ...scan(strip(a.value), {
+        ...scan(strip(value), {
           where: `<${a.tag} ${a.name}>`,
           colorSafe: COLOR_ATTRS.has(a.name),
           geometry: GEOMETRY_ATTRS.has(a.name),
@@ -7797,6 +7883,670 @@ export async function video(options = {}, deps = {}) {
   };
 }
 
+// ------------------------------------------------------------------- publish
+
+/** The guest-sites API `publish` uploads to; CODE_WRAPPED_PUBLISH_API or --api override it. */
+export const PUBLISH_API = "https://api.codepress.dev/v1/guest-sites";
+/** Kept next to the deck: the site, its private keys and the last upload. */
+export const PUBLISH_STATE_FILE = ".wrapped-publish.json";
+/** The most one link holds. */
+export const PUBLISH_MAX_BYTES = 150 * 1024 * 1024;
+/** Where `video` writes in the documented layout, next to the deck's folder. */
+export const DEFAULT_VIDEOS_DIR = "wrapped-social";
+/** Server refusals that mean "too large": the deck goes up alone. */
+export const SIZE_REFUSAL_CODES = Object.freeze([
+  "guest_storage_limit",
+  "guest_archive_limit",
+  "guest_file_too_large",
+]);
+const DEAD_SITE_CODES = new Set([
+  "guest_site_unavailable",
+  "guest_capability_expired",
+  "guest_capability_invalid",
+]);
+const CLAIMED_CODE = "guest_account_link_required";
+// An upload an earlier run left behind, or one the site moved past: read the
+// site again and start a fresh upload, once.
+const STALE_UPLOAD_CODES = new Set([
+  "guest_generation_conflict",
+  "guest_upload_stale",
+  "guest_upload_unavailable",
+  "guest_operation_expired",
+  "guest_operation_pending",
+  "guest_release_unavailable",
+  // An upload the server gave up on (a failed store, or past its hour) stays
+  // not ready however often it is completed again.
+  "guest_upload_not_ready",
+]);
+// The hosted copy is audited before the site exists, against an address of
+// the same shape; the real one is audited again before anything is sent.
+const PLACEHOLDER_ORIGIN =
+  "https://guest-00000000000000000000000000000000.codepressapp.com";
+// Web copies kept next to the deck so a rerun uploads the same bytes.
+export const PUBLISH_COPIES_DIR = ".wrapped-publish-copies";
+// Bumped when the web copy's ffmpeg settings change.
+const WEB_COPY_VERSION = 1;
+const LIVE_POLL_TRIES = 15;
+const LIVE_POLL_MS = 2000;
+// An upload the server is still storing answers not ready; one it gave up on
+// answers the same. Ask again for about a minute before starting afresh.
+const NOT_READY_TRIES = 6;
+const NOT_READY_WAIT_MS = 10_000;
+const STATE_VERSION = 1;
+
+function megabytes(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function isFile(file) {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isDir(dir) {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** The saved publish state, or null when there is none this version reads. */
+export function readPublishState(file) {
+  try {
+    const state = JSON.parse(fs.readFileSync(file, "utf8"));
+    return state && state.version === STATE_VERSION ? state : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Writes the state readable by this user only (0600 where the OS has modes). */
+export function writePublishState(file, state) {
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, {
+    mode: 0o600,
+  });
+  fs.renameSync(temp, file);
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {
+    // Windows keeps the folder's access rules.
+  }
+}
+
+function checkPublishApi(raw) {
+  let url;
+  try {
+    url = new URL(String(raw));
+  } catch {
+    throw new WrappedError(`--api ${raw} is not a web address`);
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))
+    throw new WrappedError(
+      `--api ${raw} must be an https:// address (http:// only for this machine)`,
+    );
+  // A bare server address means its guest-sites routes.
+  if (url.pathname === "/" && !url.search) url.pathname = "/v1/guest-sites";
+  return url.href.replace(/\/+$/, "");
+}
+
+function apiFailure(error, what, { fresh = false } = {}) {
+  if (!(error instanceof GuestApiError)) return error;
+  const command = fresh
+    ? "the publish command again without --new"
+    : "the same publish command again";
+  const again =
+    error.status === 429
+      ? `The server is busy: wait a few minutes, then run ${command}.`
+      : `Run ${command}: it picks up where this one stopped and keeps the same link.`;
+  return new WrappedError(
+    `publish stopped while ${what}: ${error.message}. ${again}`,
+  );
+}
+
+function claimedError() {
+  return new WrappedError(
+    "This deck now lives in CodePress: update it there from the Manage link, or run publish with --new for a fresh link.",
+  );
+}
+
+/**
+ * Puts an audited deck, and the cuts and cover `video` made, online at one
+ * CodePress guest link anyone can open, with a private Manage link to keep
+ * it. Re-running publishes a new release at the same link.
+ *
+ * Resolves to `{ok: false, stage, findings}` when an audit fails (nothing is
+ * sent), or `{ok: true, live_url, manage_url, expires_at, ...}`.
+ */
+export async function publish(options = {}, deps = {}) {
+  if (!options.html || !options.stats)
+    throw new WrappedError(
+      "publish needs --html <index.html> and --stats <deck-stats.json>",
+    );
+  const log = deps.log ?? ((line) => process.stderr.write(`${line}\n`));
+  const sleep =
+    deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const env = deps.env ?? process.env;
+  const api = checkPublishApi(
+    options.api ?? env.CODE_WRAPPED_PUBLISH_API ?? PUBLISH_API,
+  );
+  const email =
+    options.email === undefined ? null : String(options.email).trim();
+  if (
+    email !== null &&
+    (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+  )
+    throw new WrappedError(`--email ${options.email} is not an email address`);
+  const maxFileBytes = deps.hostedFileMaxBytes ?? HOSTED_FILE_MAX_BYTES;
+  const htmlPath = path.resolve(String(options.html));
+  const distDir = path.dirname(htmlPath);
+
+  // 1. The same audit as `video`, and the caption's leak scan. Nothing is
+  // sent on any finding.
+  const html = fs.readFileSync(htmlPath, "utf8");
+  const inputs = loadAuditInputs(options);
+  const deckAudit = auditDeck({ html, ...inputs });
+  if (!deckAudit.ok)
+    return { ok: false, stage: "deck", findings: deckAudit.findings };
+  const slides = readSlides(html);
+  if (slides.length && inputs.manifest) {
+    const caption = buildCaption(slides, { year: inputs.stats.year });
+    const captionFindings = createLeakScanner(inputs.manifest)(
+      caption.scanText,
+      { where: "caption.txt" },
+    );
+    if (captionFindings.length)
+      return { ok: false, stage: "caption", findings: captionFindings };
+  }
+
+  // 2. The files: the deck, its icon, and only the cuts and cover by their
+  // fixed names. Never caption.txt or anything else in either folder.
+  let videosDir = null;
+  if (options.videos !== undefined) {
+    videosDir = path.resolve(String(options.videos));
+    if (!isDir(videosDir))
+      throw new WrappedError(`--videos ${options.videos} is not a folder`);
+  } else {
+    const guess = path.join(path.dirname(distDir), DEFAULT_VIDEOS_DIR);
+    if (isDir(guess)) videosDir = guess;
+  }
+  const notices = [];
+  const media = {};
+  const webCopies = [];
+  const favicon = path.join(distDir, "favicon.svg");
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "code-wrapped-publish-"));
+  try {
+    if (videosDir) {
+      let ffmpeg;
+      for (const name of HOSTED_VIDEO_FILES) {
+        const file = path.join(videosDir, name);
+        if (!isFile(file)) continue;
+        const size = fs.statSync(file).size;
+        if (size <= maxFileBytes) {
+          media[name] = fs.readFileSync(file);
+          continue;
+        }
+        // 5b. Hosting serves files up to 20 MiB: upload a web copy.
+        // ffmpeg does not make the same bytes twice, and a rerun can resume
+        // an upload only with the same bytes: keep each copy, by its source.
+        const key = crypto
+          .createHash("sha256")
+          .update(`${WEB_COPY_VERSION}:${deps.webCopyTargetBytes ?? ""}:`)
+          .update(fs.readFileSync(file))
+          .digest("hex")
+          .slice(0, 16);
+        const copiesDir = path.join(distDir, PUBLISH_COPIES_DIR);
+        const kept = path.join(copiesDir, `${key}-${name}`);
+        let made;
+        const keptBytes = isFile(kept) ? fs.statSync(kept).size : 0;
+        if (keptBytes > 0 && keptBytes <= maxFileBytes) {
+          made = { ok: true, bytes: keptBytes };
+        } else {
+          if (ffmpeg === undefined)
+            ffmpeg =
+              deps.ffmpegPath !== undefined
+                ? deps.ffmpegPath
+                : findOnPath("ffmpeg");
+          if (!ffmpeg) {
+            notices.push(
+              `${name} is ${megabytes(size)} and a link serves files up to ${megabytes(maxFileBytes)}. A smaller web copy needs ffmpeg, which this machine lacks, so this cut stays on this machine. ${toolGuidance(
+                ["ffmpeg"],
+                deps.platform ?? process.platform,
+              )
+                .replace(/\s*Nothing was written\..*$/s, "")
+                .trim()} Then publish again to add it.`,
+            );
+            continue;
+          }
+          log(`publish: making a web copy of ${name} (${megabytes(size)})…`);
+          const copy = path.join(work, name);
+          made = makeWebCopy({
+            input: file,
+            output: copy,
+            ffmpeg,
+            run: deps.runFfmpeg ?? ((bin, args) => runBinary(bin, args)),
+            maxBytes: maxFileBytes,
+            targetBytes: deps.webCopyTargetBytes,
+          });
+          if (!made.ok) {
+            notices.push(
+              `${name}: no web copy under ${megabytes(maxFileBytes)} (${made.reason}), so this cut stays on this machine.`,
+            );
+            continue;
+          }
+          fs.mkdirSync(copiesDir, { recursive: true });
+          // One copy per cut: an older one is of a cut since re-recorded.
+          for (const old of fs.readdirSync(copiesDir))
+            if (old.endsWith(`-${name}`))
+              fs.rmSync(path.join(copiesDir, old), { force: true });
+          // Renamed into place, so a copy cut short is never reused.
+          const partial = `${kept}.${process.pid}.tmp`;
+          fs.copyFileSync(copy, partial);
+          fs.renameSync(partial, kept);
+        }
+        media[name] = fs.readFileSync(kept);
+        webCopies.push({ file: name, bytes: made.bytes, original_bytes: size });
+        notices.push(
+          `${name} is ${megabytes(size)}, over the ${megabytes(maxFileBytes)} a link serves per file, so the link carries a web copy (${megabytes(made.bytes)}). Your own file is unchanged; post that one.`,
+        );
+      }
+      const cover = path.join(videosDir, HOSTED_COVER_FILE);
+      if (isFile(cover) && fs.statSync(cover).size <= maxFileBytes)
+        media[HOSTED_COVER_FILE] = fs.readFileSync(cover);
+    }
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+  const cuts = HOSTED_VIDEO_FILES.filter((name) => media[name]);
+  const hasCover = Boolean(media[HOSTED_COVER_FILE]);
+  const faviconBytes = isFile(favicon) ? fs.readFileSync(favicon) : null;
+
+  const siteFiles = (origin, withVideos) => {
+    const hosted = hostedDeckHtml(html, {
+      origin,
+      videos: withVideos ? cuts : [],
+      cover: withVideos && hasCover,
+    });
+    const files = { "index.html": Buffer.from(hosted) };
+    if (faviconBytes) files["favicon.svg"] = faviconBytes;
+    if (withVideos)
+      for (const name of [...cuts, HOSTED_COVER_FILE])
+        if (media[name]) files[name] = media[name];
+    return { hosted, files };
+  };
+  const auditHosted = (hosted, origin) =>
+    auditDeck({ html: hosted, ...inputs, publishOrigin: origin });
+
+  // 3. Before any request: the size and the hosted copy's own audit.
+  const preview = siteFiles(PLACEHOLDER_ORIGIN, true);
+  const totalBytes = Object.values(preview.files).reduce(
+    (sum, b) => sum + b.length,
+    0,
+  );
+  const maxTotalBytes = deps.publishMaxBytes ?? PUBLISH_MAX_BYTES;
+  if (totalBytes > maxTotalBytes)
+    throw new WrappedError(
+      `The deck, cuts and cover come to ${megabytes(totalBytes)}; one link holds at most ${megabytes(maxTotalBytes)}. Pass --videos a folder holding fewer cuts (for example one recorded with \`video --cuts full\`), then publish again. Nothing was sent.`,
+    );
+  const previewAudit = auditHosted(preview.hosted, PLACEHOLDER_ORIGIN);
+  if (!previewAudit.ok)
+    return { ok: false, stage: "hosted", findings: previewAudit.findings };
+
+  // 4. The site: the saved one (same link), or a new one.
+  const statePath = path.join(distDir, PUBLISH_STATE_FILE);
+  let state = readPublishState(statePath);
+  // --new starts a fresh link, unless the last run was already making one and
+  // stopped before the server answered: that run's link is the fresh one.
+  if (
+    options.new === true &&
+    !(state?.creation && !state.site && state.api === api)
+  )
+    state = null;
+  const save = () => writePublishState(statePath, state);
+  const failure = (error, what) =>
+    apiFailure(error, what, { fresh: options.new === true });
+  const client = guestSitesClient({
+    api,
+    fetch: deps.fetch,
+    sleep,
+    log,
+    partBytes: deps.partBytes,
+  });
+  let previousUrl = null;
+  let current = null;
+  if (state && state.api !== api) {
+    notices.push(
+      "The link saved next to this deck belongs to another server, so this publish makes a new link.",
+    );
+    state = null;
+  }
+  if (state?.site) {
+    let dead = false;
+    try {
+      current = await client.status(state.site.id, state.site.edit_capability);
+    } catch (error) {
+      if (error instanceof GuestApiError && error.code === CLAIMED_CODE)
+        throw claimedError();
+      if (error instanceof GuestApiError && DEAD_SITE_CODES.has(error.code))
+        dead = true;
+      else throw failure(error, "reading the saved link");
+    }
+    if (current && ["claiming", "claimed"].includes(current.state))
+      throw claimedError();
+    if (current && current.state !== "active") dead = true;
+    if (dead) {
+      previousUrl = state.site.live_url;
+      notices.push(
+        `The earlier link (${previousUrl}) has expired or was deleted, so the deck goes to a new link. Share the new one.`,
+      );
+      state = null;
+      current = null;
+    }
+  }
+  state ??= { version: STATE_VERSION, api };
+  if (!state.site) {
+    // Saved before the request, so a drop after the server made the site
+    // finds the same site on the next run.
+    state.creation ??= {
+      operation_id: `cw-create-${crypto.randomUUID()}`,
+      retry_secret: crypto.randomUUID(),
+    };
+    save();
+    log("publish: audit passed; making a link…");
+    let created;
+    try {
+      created = await client.create({
+        operationId: state.creation.operation_id,
+        retrySecret:
+          state.creation.retry_secret_accepted === false
+            ? null
+            : state.creation.retry_secret,
+        ownerEmail: email,
+      });
+    } catch (error) {
+      throw failure(error, "making the link");
+    }
+    const site = created.site;
+    state.creation.retry_secret_accepted = created.retrySecretAccepted;
+    let liveUrl;
+    try {
+      liveUrl = checkOrigin(site.public_url);
+    } catch (error) {
+      throw new WrappedError(`publish stopped: ${error.message}`);
+    }
+    state.site = {
+      id: site.guest_id,
+      hostname: site.hostname,
+      live_url: liveUrl,
+      manage_url: site.manage_url,
+      edit_capability: site.edit_capability,
+      manage_capability: site.manage_capability,
+      expires_at: site.expires_at,
+    };
+    save();
+    current = site;
+  }
+  const siteId = state.site.id;
+  const capability = state.site.edit_capability;
+  const origin = state.site.live_url;
+
+  // 5. Upload, complete and publish one release; resume an earlier run's
+  // upload when its archives are the same bytes.
+  const release = async (withVideos) => {
+    const { hosted, files } = siteFiles(origin, withVideos);
+    const hostedAudit = auditHosted(hosted, origin);
+    if (!hostedAudit.ok) return { audit: hostedAudit };
+    const archives = siteArchives({ origin, files });
+    // An earlier run had these videos refused and stopped while it put the
+    // deck up alone: finish that instead of offering the videos again.
+    if (
+      withVideos &&
+      state.videos_refused === archives.outputSha256 &&
+      state.upload &&
+      !state.upload.finished &&
+      state.upload.with_videos === false
+    )
+      return { refused: true };
+    const what = withVideos
+      ? [
+          "deck",
+          cuts.length && `${cuts.length} video${cuts.length === 1 ? "" : "s"}`,
+          hasCover && "cover",
+        ]
+          .filter(Boolean)
+          .join(", ")
+      : "deck";
+    let fresh = false;
+    for (;;) {
+      const generation = current.generation;
+      let up = state.upload;
+      // A run that stopped after its release went live (the answer lost, or
+      // the run cut off while it waited for the link) left nothing to do but
+      // wait: the server already serves this release.
+      if (
+        up?.release_id &&
+        !up.finished &&
+        current.release_id === up.release_id &&
+        up.source_sha256 === archives.sourceSha256 &&
+        up.output_sha256 === archives.outputSha256
+      ) {
+        up.published = true;
+        save();
+        return { published: current, files };
+      }
+      // A release made but not yet published is publishable at the
+      // generation it was made for: if an earlier run's publish went
+      // through and only its answer was lost, the same operation answers
+      // with that result, even though the generation has moved since.
+      const madeRelease = Boolean(up?.release_id) && !up.published;
+      if (
+        !up ||
+        up.published ||
+        (!madeRelease && up.generation !== generation) ||
+        up.source_sha256 !== archives.sourceSha256 ||
+        up.output_sha256 !== archives.outputSha256
+      ) {
+        up = state.upload = {
+          operation_id: `cw-${crypto.randomUUID()}`,
+          generation,
+          source_sha256: archives.sourceSha256,
+          output_sha256: archives.outputSha256,
+          with_videos: withVideos,
+        };
+        save();
+      }
+      try {
+        if (!up.upload_id) {
+          const begun = await client.beginUpload(siteId, capability, {
+            operation_id: `${up.operation_id}-begin`,
+            expected_generation: generation,
+            source_adapter: "static_html_v1",
+            source_archive_bytes: archives.source.length,
+            output_archive_bytes: archives.output.length,
+            source_bytes: archives.sourceBytes,
+            output_bytes: archives.outputBytes,
+            source_sha256: archives.sourceSha256,
+            output_sha256: archives.outputSha256,
+          });
+          up.upload_id = begun.upload_id;
+          save();
+        }
+        if (!up.release_id) {
+          log(
+            `publish: uploading ${what} (${megabytes(archives.output.length)})…`,
+          );
+          try {
+            await client.sendArchive(
+              siteId,
+              capability,
+              up.upload_id,
+              "source",
+              archives.source,
+            );
+            await client.sendArchive(
+              siteId,
+              capability,
+              up.upload_id,
+              "output",
+              archives.output,
+            );
+          } catch (error) {
+            // An earlier run may have completed this upload already; then
+            // completing it again answers with that run's release.
+            if (
+              !(error instanceof GuestApiError) ||
+              error.code !== "guest_upload_stale"
+            )
+              throw error;
+          }
+          let done;
+          for (let tries = 1; ; tries += 1) {
+            try {
+              done = await client.complete(siteId, capability, up.upload_id, {
+                operation_id: `${up.operation_id}-complete`,
+                expected_generation: generation,
+              });
+              break;
+            } catch (error) {
+              if (
+                !(error instanceof GuestApiError) ||
+                error.code !== "guest_upload_not_ready" ||
+                tries >= NOT_READY_TRIES
+              )
+                throw error;
+              if (tries === 1)
+                log(
+                  "publish: the server is still storing the upload; asking again…",
+                );
+              await sleep(NOT_READY_WAIT_MS);
+            }
+          }
+          up.release_id = done.release_id;
+          up.artifact_sha = done.artifact_sha;
+          save();
+        }
+        const published = await client.publish(siteId, capability, {
+          operation_id: `${up.operation_id}-publish`,
+          expected_generation: up.generation,
+          release_id: up.release_id,
+          artifact_sha: up.artifact_sha,
+        });
+        up.published = true;
+        save();
+        return { published, files };
+      } catch (error) {
+        if (
+          !fresh &&
+          error instanceof GuestApiError &&
+          STALE_UPLOAD_CODES.has(error.code)
+        ) {
+          fresh = true;
+          state.upload = null;
+          save();
+          current = await client.status(siteId, capability);
+          continue;
+        }
+        if (error instanceof GuestApiError && error.code === CLAIMED_CODE)
+          throw claimedError();
+        if (
+          withVideos &&
+          error instanceof GuestApiError &&
+          SIZE_REFUSAL_CODES.includes(error.code)
+        ) {
+          state.videos_refused = archives.outputSha256;
+          state.upload = null;
+          save();
+          return { refused: true };
+        }
+        throw error;
+      }
+    }
+  };
+
+  const withVideos = cuts.length > 0 || hasCover;
+  let done;
+  let videosStayed = false;
+  try {
+    done = await release(withVideos);
+    if (done.refused) {
+      notices.push(
+        "The server would not take the videos this time, so the link holds the deck alone. The videos stayed on this machine: post them from there.",
+      );
+      videosStayed = true;
+      current = await client.status(siteId, capability);
+      done = await release(false);
+    }
+  } catch (error) {
+    if (error instanceof WrappedError) throw error;
+    throw failure(error, "uploading");
+  }
+  if (done.audit)
+    return { ok: false, stage: "hosted", findings: done.audit.findings };
+
+  // 6. Wait until the server reports the release live.
+  let live = null;
+  for (let i = 0; i < LIVE_POLL_TRIES; i += 1) {
+    let status;
+    try {
+      status = await client.status(siteId, capability);
+    } catch (error) {
+      throw failure(error, "checking the link");
+    }
+    if (
+      status.state === "active" &&
+      status.release_id === state.upload.release_id
+    ) {
+      live = status;
+      break;
+    }
+    await sleep(LIVE_POLL_MS);
+  }
+  if (!live)
+    notices.push(
+      "The release is published, but the server has not reported it live yet: open the link in a minute.",
+    );
+  const uploaded = Object.keys(done.files).sort();
+  state.site.expires_at =
+    (live ?? done.published).expires_at ?? state.site.expires_at;
+  state.published = {
+    release_id: state.upload.release_id,
+    files: uploaded,
+  };
+  state.upload.finished = true;
+  save();
+  return {
+    ok: true,
+    live_url: `${origin}/`,
+    manage_url: state.site.manage_url,
+    expires_at: state.site.expires_at,
+    link_changed: previousUrl !== null,
+    previous_url: previousUrl,
+    files: uploaded,
+    videos: videosStayed ? [] : cuts,
+    videos_stayed_local: videosStayed,
+    web_copies: videosStayed ? [] : webCopies,
+    notices,
+    state_file: statePath,
+  };
+}
+
+/** "Dec 23, 2026" in this machine's time zone. */
+function expiryDate(iso) {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime())
+    ? String(iso)
+    : at.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
+}
+
 // ----------------------------------------------------------------------- CLI
 
 const BOOLEAN_FLAGS = new Set([
@@ -7809,6 +8559,7 @@ const BOOLEAN_FLAGS = new Set([
   "no-sound",
   "no-credit",
   "no-music",
+  "new",
   "new-music",
 ]);
 const REPEATABLE = new Set(["group"]);
@@ -7855,6 +8606,8 @@ export const USAGE = `code_wrapped.mjs <command> [options]
             [--media-manifest m.json] [--cuts full,short,feed]
             [--audio <file> | --no-music | --mood m | --style style.json] [--seed n] [--score score.json]
             [--chrome <path>] [--fps 30]
+  publish   --html <index.html> --stats <deck-stats.json> [--videos <dir>] [--email you@example.com]
+            [--new] [--json] [--api <url>] [--manifest m.json] [--media-manifest m.json]
   music     --html <index.html> --out <file.wav> [--cut full|short|deck] [--mood bright|warm|night|punchy]
             [--style style.json] [--seed n] [--score score.json] [--print-score]
   music     --print-style bright|warm|night|punchy   (a built-in mood as a style file to start your own from)
@@ -7964,6 +8717,76 @@ export async function runCli(argv, io = {}, deps = {}) {
           );
         say(
           "These files stay on this machine. Watch and listen to each one before posting it.",
+        );
+        return 0;
+      }
+      case "publish": {
+        const result = await publish(options, {
+          log: (l) => stderr.write(`${l}\n`),
+          ...deps,
+        });
+        if (!result.ok) {
+          const what =
+            result.stage === "caption"
+              ? "the caption built from the deck"
+              : result.stage === "hosted"
+                ? "the copy of the deck that would go online"
+                : "the deck";
+          if (options.json)
+            say(
+              JSON.stringify(
+                { ok: false, stage: result.stage, findings: result.findings },
+                null,
+                2,
+              ),
+            );
+          else {
+            say(
+              `publish refused: ${what} failed the leak audit with ${result.findings.length} finding(s). Nothing was sent.`,
+            );
+            for (const f of result.findings)
+              say(
+                `  [${f.check}/${f.rule}] ${f.media_id ? `media ${f.media_id}: ` : ""}${f.match} at ${f.where} (${f.detail})`,
+              );
+          }
+          return AUDIT_FAIL_EXIT;
+        }
+        if (options.json) {
+          say(
+            JSON.stringify(
+              {
+                ok: true,
+                live_url: result.live_url,
+                manage_url: result.manage_url,
+                manage_url_is_private: true,
+                expires_at: result.expires_at,
+                link_changed: result.link_changed,
+                previous_url: result.previous_url,
+                files: result.files,
+                videos: result.videos,
+                videos_stayed_local: result.videos_stayed_local,
+                web_copies: result.web_copies,
+                notices: result.notices,
+                state_file: result.state_file,
+              },
+              null,
+              2,
+            ),
+          );
+          return 0;
+        }
+        for (const n of result.notices) say(n);
+        say(`Live:    ${result.live_url}`);
+        say(
+          `Manage:  ${result.manage_url}  (private: it controls the link; keep it to yourself)`,
+        );
+        say(
+          `Live until ${expiryDate(result.expires_at)}. Sign in from the Manage link to keep it for free.`,
+        );
+        if (result.link_changed)
+          say("This is a new link: share it in place of the old one.");
+        say(
+          `Run publish again after a new render to update the same link. ${path.basename(result.state_file)} next to the deck holds its private keys: it stays on this machine.`,
         );
         return 0;
       }

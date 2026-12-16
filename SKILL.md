@@ -8,10 +8,10 @@ user_invocable: true
 
 Turn a year of commits and merged pull requests into a story the person wants to share: a phone-shaped, tap-through deck of full-bleed slides. **Shipped work comes first.** Each of their top builds gets its own slide, told as what it lets people do, shown with a screenshot, a short clip or a replay of it working. The numbers (streaks, busiest week, peak hour, languages, agents) come after and stay short.
 
-Everything runs on this machine. Raw data never leaves it. What the person shares are the videos and the deck.
+Everything runs on this machine. Raw data never leaves it. What the person shares are the videos and the deck; with their yes, `publish` puts those two online at a link (step 8, Share a link).
 
 ```
-discover → collect → sanitize → media → (read the person, write stories.json) → render → audit → video
+discover → collect → sanitize → media → (read the person, write stories.json) → render → audit → video → (publish)
 ```
 
 All commands live in one script with no dependencies (Node 24 or newer):
@@ -256,8 +256,28 @@ Then give the path to `index.html`, say which edition it is and what privacy eac
 - the round speaker button beside pause turns on the deck's original music; it is off until tapped (`render --no-sound` leaves it out);
 - the last slide ends with one small "Make yours" line pointing to `github.com/codepressdev/code-wrapped`, in the deck's own colours; offer to re-render with `--no-credit` if they would rather not have it (the audit passes either way);
 - hosted at a web address, the deck shows a Share button beside pause that opens the phone's share sheet or copies the page's address; opened as a file, it has none;
+- put online with `publish`, it also shows a Download video button beside Share, offering the vertical cut, the 20-second cut and the feed cut;
 - the file works offline and can be hosted anywhere as a static page;
-- only the files from `video`, `index.html` and `favicon.svg` are meant to be shared: `raw_context.json`, `stats-export.json`, `.collect-cache/`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done.
+- only the files from `video`, `index.html` and `favicon.svg` are meant to be shared: `raw_context.json`, `stats-export.json`, `.collect-cache/`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done. `.wrapped-publish.json` and `.wrapped-publish-copies/`, which `publish` writes next to `index.html`, stay here too: the first holds the key that updates the link, the second the web copies a rerun uploads again.
+
+### Share a link
+
+After the hand-over, offer one link, in these words: "I can put your deck and videos online at a CodePress link anyone can open; it stays up 7 days, and you can keep it for free by signing in." Publish only when the person says yes. With editions, publish only the one they name; offer Public first.
+
+```bash
+node "$W" publish --html ./wrapped-dist/index.html \
+  --stats ./wrapped-run/editions/public/deck-stats.json --videos ./wrapped-social --json
+```
+
+`publish` runs the same audit as `video` (and the caption scan) and refuses with exit 2 before sending anything. It uploads `index.html`, `favicon.svg`, the three cuts and `cover.png`; `caption.txt` and the run files stay here. The uploaded copy gets preview tags (title, cover image) and the Download video button; the local `index.html` is not changed. Hosting serves files up to 20 MiB, so a longer cut goes up as a smaller web copy made with ffmpeg (the local file stays as it is); without ffmpeg that cut stays on this machine and `publish` says so. If the server will not take the videos, the link holds the deck alone and the output says the videos stayed here. Over 150 MiB in all, it stops before any request: pass `--videos` a folder with fewer cuts.
+
+Hand over, from the output:
+
+- `live_url`: the link to post;
+- `manage_url`: private, since it controls the link; the person keeps it to themselves and signs in from it to keep the link for free;
+- `expires_at`: the date the link goes down unless they keep it.
+
+Running `publish` again for the same deck makes a new release at the same link; `--new` starts a fresh link. When the output says the link changed, say so and give the new one. When it says the deck now lives in CodePress, tell the person to update it there from the Manage link, or run with `--new` for a fresh link. Every other failure names its next step; follow it.
 
 ## For video export
 
@@ -265,6 +285,6 @@ The deck exposes `window.__wrapped`:
 
 - `slideCount` and `durations` (ms per slide);
 - `seek(slideIndex, ms)`, which pauses autoplay and sets every animation, count-up and canvas to that time, so the same `(slideIndex, ms)` always draws the same frame; it returns a promise that resolves when the frame is ready;
-- `setMode('interactive' | 'video' | 'video-safe')`: `video` hides the pause, sound and Share buttons and tap hints; `video-safe` also keeps text out of the top 12% and bottom 20% of the frame, where social apps draw their own controls.
+- `setMode('interactive' | 'video' | 'video-safe')`: `video` hides the pause, sound, Share and Download video buttons and tap hints; `video-safe` also keeps text out of the top 12% and bottom 20% of the frame, where social apps draw their own controls.
 
 The audit is exported as `auditDeck({ html, stats, manifest, mediaManifest })` for scripts that check a deck before recording it.

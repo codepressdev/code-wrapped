@@ -34,7 +34,7 @@ No metadata: `-map_metadata -1`, `-fflags +bitexact` (no encoder name), and x264
 
 Social apps draw their own buttons, captions and profile over a vertical video: roughly the top 12% and the bottom 20% of the frame. The 9:16 cuts record the deck in `video-safe` mode, which keeps every line of text between those bands. The 4:5 feed cut shows the same frames, centred.
 
-The short cut and the cover hide the 16 progress bars, because they show only a few slides. The pause, sound and Share buttons and tap hints never appear in any video. The last slide's "Make yours" credit sits inside the safe area, above the bottom band.
+The short cut and the cover hide the 16 progress bars, because they show only a few slides. The pause, sound, Share and Download video buttons and tap hints never appear in any video. The last slide's "Make yours" credit sits inside the safe area, above the bottom band.
 
 ## Music
 

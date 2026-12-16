@@ -8,7 +8,7 @@ Code Wrapped is an agent skill that turns your year of commits and merged pull r
 
 <p align="center"><sub>The 20-second cut, recorded by the <code>video</code> command from the self-test's made-up 2026. Its opener is the built-in year in pixels; your agent draws one of its own for you.</sub></p>
 
-Everything runs on your machine. Raw data never leaves it; only the videos and the final deck are meant to be shared.
+Everything runs on your machine. Raw data never leaves it; only the videos and the final deck are meant to be shared, and they go online only when you ask (see [Share a link](#share-a-link)).
 
 ## Install
 
@@ -54,7 +54,7 @@ Without the optional tools the deck still renders, with drawn visuals, and still
 ## How it works
 
 ```
-discover → collect → sanitize → media → (write stories.json) → render → audit → video
+discover → collect → sanitize → media → (write stories.json) → render → audit → video → (publish)
 ```
 
 Your agent runs these steps for you, ending with the videos, and asks what it cannot find out: which year, and how private each group of repositories is. It also draws your deck's opener in your style, from your own year and the brand of what you built. You can also run the script yourself:
@@ -114,6 +114,23 @@ The interactive deck plays the same score: `render` inlines it with the engine, 
 
 The last slide ends with one small line in the deck's own colours: "Make yours" and `github.com/codepressdev/code-wrapped`. `render --no-credit` leaves it out; the audit passes either way. When the deck carries it, `caption.txt` adds the same address. A deck hosted at a web address shows a Share button beside pause that opens the browser's share sheet, or copies the page's address. Opened as a file, or recorded as a video, it has none. The deck sends nothing itself.
 
+### Share a link
+
+After the hand-over, your agent offers to put the deck and videos online at a CodePress link anyone can open. It publishes only when you say yes:
+
+```bash
+node scripts/code_wrapped.mjs publish --html wrapped-dist/index.html \
+  --stats wrapped-run/editions/public/deck-stats.json --videos wrapped-social
+```
+
+- It runs the same audit as `video`, plus the caption check, and sends nothing when either fails.
+- It uploads `index.html`, `favicon.svg`, the three cuts and `cover.png`. `caption.txt`, `raw_context.json` and the other run files stay on your machine.
+- The uploaded copy of the deck gets preview tags (its title and the cover image) and a Download video button beside Share, with the vertical cut, the 20-second cut and the feed cut. Your local `index.html` is not changed.
+- Hosting serves files up to 20 MiB. A longer cut goes up as a smaller web copy made with ffmpeg; your own file stays as it is. Without ffmpeg, that cut stays on your machine. Over 150 MiB in all, it stops before sending anything.
+- It prints the live link to post, a Manage link to keep private (it controls the link), and the date the link goes down. The link stays up 7 days; sign in from the Manage link to keep it for free.
+- It keeps the link's key in `.wrapped-publish.json` next to `index.html`, readable only by you, and the web copies in `.wrapped-publish-copies/`, so a rerun uploads the same bytes. Run `publish` again to update the same link; `--new` makes a fresh one. Keep both on your machine.
+- `--json` prints the result for an agent. `CODE_WRAPPED_PUBLISH_API` or `--api` points it at another server.
+
 ## What is in this repository
 
 | Path                          | What                                                      |
@@ -121,6 +138,7 @@ The last slide ends with one small line in the deck's own colours: "Make yours" 
 | `SKILL.md`                    | the instructions your agent follows                       |
 | `scripts/code_wrapped.mjs`    | the whole CLI: discover, collect, sanitize, render, audit |
 | `scripts/video/`              | the `video` command: recording, encoding, the caption     |
+| `scripts/publish/`            | the `publish` command: archives, upload, web copies       |
 | `scripts/music/`              | the `music` command: the score, the synthesizer, the WAV  |
 | `scripts/selftest.mjs`        | the self-test                                             |
 | `assets/template.html`        | the deck template                                         |

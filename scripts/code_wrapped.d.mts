@@ -903,6 +903,8 @@ export declare function auditDeck(input: {
   manifest?: RedactionManifest | null;
   mediaManifest?: MediaManifest | null;
   sizeCapBytes?: number;
+  /** The hosted copy's origin: `<meta property="og:image">` may name `<origin>/cover.png`. */
+  publishOrigin?: string | null;
 }): AuditResult;
 export declare function audit(options: CliOptions): AuditResult;
 /** Pixel size of an image (PNG, JPEG, GIF, WebP) or MP4 clip from its header; null when unknown. */
@@ -934,7 +936,7 @@ export declare function runCli(
     stdout?: { write(chunk: string): unknown };
     stderr?: { write(chunk: string): unknown };
   },
-  deps?: Deps & VideoDeps,
+  deps?: Deps & VideoDeps & PublishDeps,
 ): Promise<number>;
 
 // ------------------------------------------------------------ media download
@@ -1222,3 +1224,129 @@ export interface WrappedHook {
   next(): void;
   prev(): void;
 }
+
+// ------------------------------------------------------------------- publish
+
+export declare const PUBLISH_API: string;
+export declare const PUBLISH_STATE_FILE: string;
+export declare const PUBLISH_COPIES_DIR: string;
+export declare const PUBLISH_MAX_BYTES: number;
+export declare const DEFAULT_VIDEOS_DIR: string;
+export declare const SIZE_REFUSAL_CODES: readonly string[];
+export declare const HOSTED_VIDEO_FILES: readonly string[];
+export declare const HOSTED_COVER_FILE: string;
+export declare const HOSTED_FILE_MAX_BYTES: number;
+export declare const WEB_COPY_TARGET_BYTES: number;
+export declare const PART_BYTES: number;
+export declare const MAX_PARTS: number;
+
+export interface PublishDeps {
+  log?: (line: string) => void;
+  fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  env?: Record<string, string | undefined>;
+  /** null: as if ffmpeg were missing. */
+  ffmpegPath?: string | null;
+  /** Runs ffmpeg; returns its stderr text, throws on a non-zero exit. */
+  runFfmpeg?: (bin: string, args: string[]) => string;
+  platform?: NodeJS.Platform;
+  partBytes?: number;
+  hostedFileMaxBytes?: number;
+  webCopyTargetBytes?: number;
+  publishMaxBytes?: number;
+}
+
+export interface PublishWebCopy {
+  file: string;
+  bytes: number;
+  original_bytes: number;
+}
+
+export type PublishResult =
+  | {
+      ok: true;
+      live_url: string;
+      /** Holds the private manage capability: never post it. */
+      manage_url: string;
+      expires_at: string;
+      link_changed: boolean;
+      previous_url: string | null;
+      files: string[];
+      videos: string[];
+      videos_stayed_local: boolean;
+      web_copies: PublishWebCopy[];
+      notices: string[];
+      state_file: string;
+    }
+  | {
+      ok: false;
+      stage: "deck" | "caption" | "hosted";
+      findings: AuditFinding[];
+    };
+
+export declare function publish(
+  options: CliOptions,
+  deps?: PublishDeps,
+): Promise<PublishResult>;
+export declare function readPublishState(
+  file: string,
+): Record<string, unknown> | null;
+export declare function writePublishState(file: string, state: unknown): void;
+
+/** The hosted copy of a deck: link-preview tags and the cuts it offers. */
+export declare function hostedDeckHtml(
+  html: string,
+  options: { origin: string; videos?: string[]; cover?: boolean },
+): string;
+export declare function siteArchives(options: {
+  origin: string;
+  files: Record<string, Buffer>;
+}): {
+  source: Buffer;
+  output: Buffer;
+  sourceBytes: number;
+  outputBytes: number;
+  sourceSha256: string;
+  outputSha256: string;
+  sourceNames: string[];
+  outputNames: string[];
+};
+export declare function storedZip(
+  entries: Array<{ name: string; data: Buffer }>,
+): Buffer;
+export declare function readStoredZip(zip: Buffer): Record<string, Buffer>;
+
+export declare class GuestApiError extends Error {
+  status: number;
+  code: string;
+  detail: unknown;
+  retryAfterS: number | null;
+}
+export declare function guestSitesClient(options: {
+  api: string;
+  fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  log?: (line: string) => void;
+  partBytes?: number;
+}): Record<string, (...args: never[]) => Promise<unknown>>;
+
+export declare function parseDuration(text: string): number | null;
+export declare function webCopyVideoKbps(
+  seconds: number,
+  targetBytes?: number,
+): number;
+export declare function webCopyArgs(options: {
+  input: string;
+  output: string;
+  videoKbps: number;
+}): string[];
+export declare function makeWebCopy(options: {
+  input: string;
+  output: string;
+  ffmpeg: string;
+  run: (bin: string, args: string[]) => string;
+  maxBytes?: number;
+  targetBytes?: number;
+}):
+  | { ok: true; bytes: number; videoKbps: number }
+  | { ok: false; reason: string };

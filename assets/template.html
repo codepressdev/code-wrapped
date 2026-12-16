@@ -110,7 +110,8 @@
       }
       .pp,
       .snd,
-      .shr {
+      .shr,
+      .dl {
         position: absolute;
         z-index: 6;
         top: calc(var(--u) * 5.6);
@@ -127,7 +128,8 @@
       }
       .pp:focus-visible,
       .snd:focus-visible,
-      .shr:focus-visible {
+      .shr:focus-visible,
+      .dl:focus-visible {
         outline: 2px solid currentColor;
         outline-offset: 2px;
       }
@@ -136,7 +138,9 @@
         right: calc(var(--u) * 4.2 + max(44px, calc(var(--u) * 10)));
       }
       .snd[hidden],
-      .shr[hidden] {
+      .shr[hidden],
+      .dl[hidden],
+      .dls[hidden] {
         display: none;
       }
       /* share sits left of sound, or in its place when the deck has none */
@@ -146,8 +150,57 @@
       .shr:has(~ .snd[hidden]) {
         right: calc(var(--u) * 4.2 + max(44px, calc(var(--u) * 10)));
       }
+      /* download sits left of share, one place further right without sound */
+      .dl {
+        right: calc(var(--u) * 7.4 + 3 * max(44px, calc(var(--u) * 10)));
+      }
+      .dl:has(~ .snd[hidden]) {
+        right: calc(var(--u) * 5.8 + 2 * max(44px, calc(var(--u) * 10)));
+      }
+      /* the cuts to save, in a small sheet under the button row */
+      .dls {
+        position: absolute;
+        z-index: 7;
+        top: calc(var(--u) * 8 + max(44px, calc(var(--u) * 10)));
+        right: calc(var(--u) * 2.6);
+        width: min(
+          calc(100% - var(--u) * 5.2),
+          max(220px, calc(var(--u) * 60))
+        );
+        display: grid;
+        gap: 2px;
+        padding: max(4px, calc(var(--u) * 1.2));
+        border-radius: max(12px, calc(var(--u) * 3.2));
+        background: var(--chrome-bg, #000);
+        border: 1px solid color-mix(in srgb, var(--ink, #fff) 22%, transparent);
+        box-shadow: 0 calc(var(--u) * 1.5) calc(var(--u) * 6)
+          rgba(0, 0, 0, 0.28);
+        color: var(--ink, #fff);
+      }
+      .dls a {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1em;
+        min-height: 44px;
+        padding: 0 max(10px, calc(var(--u) * 3));
+        border-radius: max(8px, calc(var(--u) * 2.2));
+        color: inherit;
+        text-decoration: none;
+        font-weight: 700;
+        font-size: max(13px, calc(var(--u) * 3.6));
+      }
+      .dls a:hover,
+      .dls a:focus-visible {
+        background: color-mix(in srgb, var(--ink, #fff) 14%, transparent);
+      }
+      .dls a:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: -2px;
+      }
       .snd svg,
-      .shr svg {
+      .shr svg,
+      .dl svg {
         width: 52%;
         height: 52%;
         fill: none;
@@ -242,6 +295,8 @@
       html[data-mode^="video"] .pp,
       html[data-mode^="video"] .snd,
       html[data-mode^="video"] .shr,
+      html[data-mode^="video"] .dl,
+      html[data-mode^="video"] .dls,
       html[data-mode^="video"] .copied,
       html[data-mode^="video"] .hint,
       html[data-mode^="video"] .nav {
@@ -2087,6 +2142,29 @@
           <div class="hint l" aria-hidden="true">‹</div>
           <div class="hint r" aria-hidden="true">›</div>
           <button
+            class="dl"
+            id="dl"
+            type="button"
+            aria-label="Download video"
+            title="Download video"
+            aria-haspopup="true"
+            aria-expanded="false"
+            aria-controls="dls"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M12 4v11M7.5 10.5L12 15l4.5-4.5" />
+              <path d="M5 20h14" />
+            </svg>
+          </button>
+          <div
+            class="dls"
+            id="dls"
+            role="group"
+            aria-label="Download video"
+            hidden
+          ></div>
+          <button
             class="shr"
             id="shr"
             type="button"
@@ -2423,12 +2501,66 @@
         }
         shr.addEventListener("click", (e) => {
           e.stopPropagation();
+          closeSheet(false);
           const url = location.href;
           if (typeof navigator.share === "function")
             navigator.share({ title: document.title, url }).catch((err) => {
               if (!err || err.name !== "AbortError") copyLink(url);
             });
           else copyLink(url);
+        });
+
+        // ---- download video: only on the hosted copy `publish` makes, whose
+        // root element's data-videos names the cuts it uploaded beside the deck. Each
+        // is a link to a file on the same site; the deck itself sends nothing.
+        const dl = document.getElementById("dl");
+        const dls = document.getElementById("dls");
+        const CUTS = [
+          ["wrapped-9x16.mp4", "Vertical (9:16)"],
+          ["wrapped-9x16-short.mp4", "20-second cut"],
+          ["wrapped-4x5.mp4", "Feed (4:5)"],
+        ];
+        const listed = (root.dataset.videos || "").split(/\s+/);
+        const cuts = CUTS.filter((c) => listed.includes(c[0]));
+        for (const [file, label] of cuts) {
+          const a = document.createElement("a");
+          a.href = file;
+          a.download = file;
+          a.textContent = label;
+          const arrow = document.createElement("span");
+          arrow.setAttribute("aria-hidden", "true");
+          arrow.textContent = "\u2193";
+          a.appendChild(arrow);
+          dls.appendChild(a);
+        }
+        const downloadShown = () =>
+          served && cuts.length > 0 && !root.dataset.mode.startsWith("video");
+        dl.hidden = !downloadShown();
+        let resumeAfterSheet = false;
+        function closeSheet(focusButton) {
+          if (dls.hidden) return;
+          dls.hidden = true;
+          dl.setAttribute("aria-expanded", "false");
+          if (resumeAfterSheet) setPlaying(true);
+          resumeAfterSheet = false;
+          if (focusButton) dl.focus();
+        }
+        function openSheet() {
+          copiedEl.classList.remove("on");
+          dls.hidden = false;
+          dl.setAttribute("aria-expanded", "true");
+          resumeAfterSheet = state.playing;
+          if (state.playing) setPlaying(false);
+          dls.querySelector("a").focus();
+        }
+        dl.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (dls.hidden) openSheet();
+          else closeSheet(false);
+        });
+        dls.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (e.target.closest("a")) setTimeout(() => closeSheet(false), 0);
         });
 
         // ---- number formats (kept in step with the CLI's formatStat)
@@ -2638,8 +2770,15 @@
 
         // ---- input: tap left third to go back, the rest to go forward, hold to pause
         let holdTimer = 0;
+        // A tap outside the open download sheet only closes it.
+        let tapClosedSheet = false;
         nav.addEventListener("pointerdown", (e) => {
           if (e.button !== 0) return;
+          if (!dls.hidden) {
+            closeSheet(false);
+            tapClosedSheet = true;
+            return;
+          }
           holdTimer = setTimeout(() => {
             state.held = true;
             setPlayback(slides[state.i], false);
@@ -2648,6 +2787,10 @@
         });
         nav.addEventListener("pointerup", (e) => {
           clearTimeout(holdTimer);
+          if (tapClosedSheet) {
+            tapClosedSheet = false;
+            return;
+          }
           if (state.held) {
             state.held = false;
             if (state.playing) setPlayback(slides[state.i], true);
@@ -2660,6 +2803,7 @@
         });
         nav.addEventListener("pointercancel", () => {
           clearTimeout(holdTimer);
+          tapClosedSheet = false;
           if (state.held) {
             state.held = false;
             if (state.playing) setPlayback(slides[state.i], true);
@@ -2671,8 +2815,18 @@
           setPlaying(!state.playing);
         });
         addEventListener("keydown", (e) => {
+          if (!dls.hidden) {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              closeSheet(true);
+            }
+            return;
+          }
           if (
-            (e.target === pp || e.target === snd || e.target === shr) &&
+            (e.target === pp ||
+              e.target === snd ||
+              e.target === shr ||
+              e.target === dl) &&
             (e.key === " " || e.key === "Enter")
           )
             return;
@@ -2695,7 +2849,12 @@
           if (mode.startsWith("video")) sound.off();
           snd.hidden = !sound.available || mode.startsWith("video");
           shr.hidden = !shareShown();
-          if (mode.startsWith("video")) copiedEl.classList.remove("on");
+          if (mode.startsWith("video")) {
+            copiedEl.classList.remove("on");
+            resumeAfterSheet = false;
+            closeSheet(false);
+          }
+          dl.hidden = !downloadShown();
           slides.forEach(fit);
         }
         function seek(i, ms) {
