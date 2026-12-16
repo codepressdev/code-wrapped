@@ -43,7 +43,7 @@ A tool that keeps your GitHub stats writes the file: `export_github_stats_for_wr
 
 ## Years the store does not cover
 
-The year-to-date slide compares the year against up to three earlier years. A year before `coverage.from` was never collected, so it is not zero: `raw_context.json` lists it in `years_not_collected`, `deck-stats.json` in `ytd.not_collected`, and the deck draws it as "not collected". `ytd.previous` and `ytd.pace` are null when last year is one of them, so no slide can say "+N%" against it. When `coverage.from` falls after January 1, that first year counts only from then, and `collect` warns that its total is low.
+The year-to-date slide compares the year against up to three earlier years. A year before `coverage.from` was never collected, so it is not zero: `raw_context.json` lists it in `years_not_collected`, `deck-stats.json` in `ytd.not_collected`, and the chart leaves it out: it never draws a bar for it and never treats it as zero. `ytd.previous` and `ytd.pace` are null when last year is one of them, so no slide can say "+N%" against it. When `coverage.from` falls after January 1, that first year counts only from then, and `collect` warns that its total is low.
 
 ## Privacy
 

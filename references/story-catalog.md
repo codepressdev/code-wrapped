@@ -36,7 +36,7 @@ Every slide is a developer artifact on one shared system: the theme's dark or li
 | 15  | `codebases`    | How many codebases, and where most of it went.                   | `totals.codebases`, `where.top_label`      | a `tree` listing with share meters; metrics-only work is "unnamed"              |
 | 16  | `receipt`      | Everything on one card: the screenshot people post.              | all of the above                           | a CI run for the year: every stat a passing check, ending `exit 0`              |
 
-Years in `ytd.not_collected` were never collected (a stats export that starts later). The bars draw them as "not collected". Never call them zero or compare against them: `ytd.previous` and `ytd.pace` are null when last year is one of them.
+Years in `ytd.not_collected` were never collected (a stats export that starts later). The chart leaves them out, so it draws bars only for the years in `ytd.by_year`. Never call them zero or compare against them: `ytd.previous` and `ytd.pace` are null when last year is one of them.
 
 Use `custom` for anything else (a milestone, a launch). It takes `lead`, `number`, `sentence` and an `html` visual.
 

@@ -263,7 +263,7 @@ export interface DeckStats {
   ytd: {
     cutoff: string;
     by_year: Record<string, number>;
-    /** Years never collected: drawn as "not collected", never compared against. */
+    /** Years never collected: left out of the chart, never compared against or read as zero. */
     not_collected: number[];
     current: number;
     /** null when last year was not collected. */
@@ -325,7 +325,98 @@ export interface DeckStats {
   builds: DeckBuild[];
   /** How the person ships, from aggregates only; the same in every privacy mode. */
   cadence: DeckCadence;
+  /** Behavioural and craft facts, from aggregates only; the same in every privacy mode. */
+  patterns: DeckPatterns;
+  /** An offline upper bound on the person's standing among every GitHub account. */
+  benchmark: DeckBenchmark;
 }
+
+/**
+ * deck-stats.json `patterns`: facts for the agent to read, never a verdict.
+ * Ratios, the night run and the eras' pace are null in a year of fewer than
+ * CADENCE_MIN_UNITS units; counts stay.
+ */
+export interface DeckPatterns {
+  /** The year's busiest day, or null for an empty year. */
+  biggest_day: { count: number; date: string; label: string } | null;
+  /** Days with something landed 9 pm to 4 am (counted to the evening). */
+  night_days: number;
+  /** Days with daytime work (9 am to 6 pm) and late-night work. */
+  dual_shift_days: number;
+  /** dual_shift_days as a share of active days. */
+  dual_shift_pct: number | null;
+  /** The longest run of late nights with at most 2 quiet nights inside, 7 days or more. */
+  night_run: {
+    days: number;
+    nights: number;
+    quiet_nights: number;
+    start_label: string;
+    end_label: string;
+    /** The first quiet night, when a run of 21 days or more has 1–2 of them. */
+    quiet_label: string | null;
+  } | null;
+  focus: {
+    /** The 3 biggest builds' share of the year's merged pull requests. */
+    top_builds_share_pct: number | null;
+    top_build_share_pct: number | null;
+    avg_units_per_build: number | null;
+    /** The median lines added plus deleted in one unit. */
+    median_lines_changed: number | null;
+  };
+  eras: {
+    /** Q1–Q4 counts, as calendar.quarters. */
+    counts: number[];
+    shares_pct: number[];
+    peak_index: number;
+    peak_label: string;
+    peak_count: number;
+    peak_share_pct: number;
+    /** The first and last quarters with a month or more begun. */
+    first_label: string | null;
+    last_label: string | null;
+    /** The last begun quarter's rate per day over the first's. */
+    first_to_last_pace: number | null;
+  };
+}
+
+/**
+ * deck-stats.json `benchmark`: Markov's bound over GitHub Octoverse totals,
+ * offline. At most top_pct_bound percent of accounts could land `count` in
+ * the window; null below CADENCE_MIN_UNITS or above the last tier.
+ */
+export interface DeckBenchmark {
+  source: string;
+  unit: "prs" | "commits";
+  window_from: string;
+  window_to: string;
+  window_label: string;
+  developers: number;
+  developers_label: string;
+  global_total: number;
+  global_label: string;
+  mean_per_developer: number;
+  count: number;
+  multiple_of_mean: number | null;
+  top_pct_bound: number | null;
+}
+
+export interface OctoverseReport {
+  year: number;
+  developers: number;
+  developers_label: string;
+  prs: number;
+  prs_label: string;
+  commits: number;
+  commits_label: string;
+  from: string;
+  to: string;
+}
+export const OCTOVERSE: readonly OctoverseReport[];
+export const BENCHMARK_TIERS: readonly number[];
+export const BENCHMARK_DEFAULT_MAX_PCT: number;
+export const NIGHT_RUN_MIN_DAYS: number;
+export const NIGHT_RUN_QUIET_MIN_DAYS: number;
+export const RECEIPT_PERSONA_ROWS: number;
 
 export type QuarterTrend = "rising" | "falling" | "steady" | "spiky";
 export type ReleaseRhythm = "none" | "occasional" | "regular" | "frequent";
@@ -340,7 +431,10 @@ export type CadenceSignal =
   | "agent-paired"
   | "polyglot"
   | "deep-focus"
-  | "many-projects";
+  | "many-projects"
+  | "second-shift"
+  | "accelerating"
+  | "marathoner";
 
 /** deck-stats.json `cadence`. Ratios are null in a year of fewer than CADENCE_MIN_UNITS units. */
 export interface DeckCadence {
@@ -438,6 +532,8 @@ export interface StorySlide {
   caption?: string | null;
   /** opener only: where the deck draws the name and year over the art. */
   title?: OpenerTitleSpot;
+  /** persona only: up to 3 short proof chips, numbers bound as {{path|format}}. */
+  pills?: string[];
 }
 
 export type TypeStyle = "sans" | "serif" | "mono" | "rounded";
@@ -464,6 +560,8 @@ export interface StoriesPersona {
   label: string;
   /** One sentence; numbers bound as {{path|format}}. */
   line: string;
+  /** The receipt banner's pill, at most 28 characters as drawn; numbers bound. */
+  badge?: string;
 }
 
 export interface Stories {

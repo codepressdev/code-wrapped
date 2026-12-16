@@ -1617,19 +1617,233 @@
         background: linear-gradient(0deg, var(--a1), var(--a2));
         box-shadow: 0 0 1em color-mix(in srgb, var(--a2) 50%, transparent);
       }
-      /* a year the source never collected: an empty dashed slot, never a zero bar */
-      .yc.gap b {
+
+      /* benchmark: a track from the average account to the person, three cards, the source */
+      .bench {
         display: flex;
         flex-direction: column;
-        justify-content: center;
+        gap: 0.8em;
+        font-size: min(calc(var(--u) * 2.9), 6.2cqh);
+      }
+      .bt {
+        display: flex;
+        min-height: 2.6em;
+        border: 1px solid var(--line);
+        border-radius: calc(var(--R) * 0.6);
+        overflow: hidden;
+      }
+      .bt > span {
+        display: flex;
         align-items: center;
-        background: none;
-        border: 2px dashed var(--line);
-        border-bottom: 0;
+        min-width: 0;
+        padding: 0.35em 0.7em;
         color: var(--mut);
-        font-size: 0.85em;
-        font-weight: 700;
         line-height: 1.2;
+      }
+      .bt em {
+        font-style: normal;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .b0 {
+        flex: 4 1 0;
+        border-right: 1px solid var(--line);
+      }
+      .b1 {
+        flex: 3 1 0;
+      }
+      .b2 {
+        flex: 3 1 0;
+        background: var(--fill, var(--a1));
+        box-shadow: 0 0 1.2em color-mix(in srgb, var(--a2) 45%, transparent);
+        font-weight: 800;
+      }
+      .bt > .b2 {
+        color: var(--on-a);
+      }
+      .bcs {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.6em;
+      }
+      .bc {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35em;
+        min-width: 0;
+        padding: 0.65em 0.75em;
+        border: 1px solid var(--line);
+        border-radius: calc(var(--R) * 0.6);
+        overflow-wrap: anywhere;
+      }
+      .bc small {
+        font-size: 1em;
+        color: var(--mut);
+      }
+      .bc b {
+        font-weight: 800;
+        line-height: 1.25;
+      }
+      .bc.on {
+        border-color: var(--a1);
+        box-shadow: inset 0 0 0 1px var(--a1);
+      }
+      .bn {
+        padding-top: 0.7em;
+        border-top: 1px solid var(--line);
+        color: var(--mut);
+        font-size: 1em;
+        line-height: 1.4;
+      }
+
+      /* eras: the four quarters in a 2×2 grid, the peak lit */
+      .eras {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.7em;
+        font-size: min(calc(var(--u) * 3.1), 5.4cqh);
+      }
+      .er {
+        display: flex;
+        flex-direction: column;
+        gap: 0.45em;
+        min-width: 0;
+        padding: 0.75em 0.9em;
+        border: 1px solid var(--line);
+        border-radius: calc(var(--R) * 0.6);
+      }
+      .el {
+        color: var(--cap);
+        font-weight: 700;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .el i {
+        font-style: normal;
+        font-weight: 400;
+        color: var(--mut);
+      }
+      .er > b {
+        font-family: var(--font);
+        font-weight: var(--nw, 900);
+        font-size: 2.3em;
+        line-height: 1;
+        letter-spacing: -0.03em;
+        font-variant-numeric: tabular-nums;
+      }
+      .ebar {
+        height: 0.45em;
+        border-radius: 99px;
+        background: var(--line);
+        overflow: hidden;
+      }
+      .ebar i {
+        display: block;
+        height: 100%;
+        width: var(--w);
+        background: linear-gradient(90deg, var(--a1), var(--a2));
+      }
+      .er.pk {
+        border-color: var(--a1);
+        box-shadow: 0 0 1.4em color-mix(in srgb, var(--a2) 30%, transparent);
+      }
+      .er.pk > b {
+        color: var(--a1);
+        background: linear-gradient(
+          90deg in oklch,
+          var(--a1),
+          var(--a-to, var(--a2))
+        );
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+
+      /* persona: the archetype wraps (never clipped like .num), then an emblem and proof pills */
+      .persona-title {
+        max-width: 100%;
+        font-family: var(--font);
+        font-weight: var(--nw, 900);
+        font-size: calc(min(var(--u) * 9.6, 7.4cqh) * var(--ts, 1));
+        line-height: 1.02;
+        letter-spacing: -0.03em;
+        white-space: normal;
+        text-wrap: balance;
+        overflow-wrap: break-word;
+        padding: 0 0.04em 0.08em 0;
+        color: var(--a1);
+        background: linear-gradient(
+          90deg in oklch,
+          var(--a1),
+          var(--a-to, var(--a2))
+        );
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .k-persona .eb {
+        font-size: max(13px, calc(var(--u) * 5.1 * var(--ts, 1)));
+      }
+      .k-persona .vis {
+        min-height: calc(var(--u) * 20);
+      }
+      .persona-card {
+        width: 100%;
+        max-height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: calc(var(--u) * 2.4);
+        padding: calc(var(--u) * 3.4) calc(var(--u) * 3);
+        background: var(--pnl);
+        border: 1px solid var(--line);
+        border-radius: var(--R);
+        box-shadow: 0 calc(var(--u) * 2) calc(var(--u) * 7) rgba(0, 0, 0, 0.16);
+        overflow: hidden;
+      }
+      .persona-emblem {
+        flex: none;
+        width: min(calc(var(--u) * 17), 30cqh);
+        aspect-ratio: 64 / 40;
+      }
+      .persona-emblem > svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      .pe1 {
+        fill: var(--a1);
+      }
+      .pe2 {
+        fill: var(--a2);
+      }
+      .pe3 {
+        fill: var(--a1);
+      }
+      .pe4 {
+        fill: var(--a-to, var(--a2));
+      }
+      .persona-pills {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.5em;
+        max-width: 100%;
+        font-family: var(--font-mono);
+        font-size: max(10px, min(calc(var(--u) * 2.8), 7cqh));
+      }
+      .persona-pill {
+        max-width: 100%;
+        padding: 0.35em 0.85em;
+        border: 1px solid var(--line);
+        border-radius: 99px;
+        background: color-mix(in srgb, var(--a1) 12%, transparent);
+        color: var(--ink);
+        font-weight: 700;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .cols {
         flex: 1;
@@ -2049,6 +2263,54 @@
         padding: 0.7em 1em;
         color: var(--cap);
         font-weight: 700;
+      }
+      /* the Builder Archetype banner over the receipt: the persona's label and its badge */
+      .ci-persona {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.8em;
+        padding: 0.7em 1em;
+        border-bottom: 1px solid var(--line);
+        background: linear-gradient(
+          90deg in oklch,
+          color-mix(in srgb, var(--a1) 16%, transparent),
+          color-mix(in srgb, var(--a-to, var(--a2)) 16%, transparent)
+        );
+      }
+      .cp-t {
+        display: flex;
+        flex-direction: column;
+        gap: 0.2em;
+        min-width: 0;
+      }
+      .cp-t small {
+        font-size: 1em;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--cap);
+      }
+      .cp-t b {
+        font-family: var(--font);
+        font-size: 1.1em;
+        font-weight: 800;
+        line-height: 1.15;
+        text-wrap: balance;
+        overflow-wrap: anywhere;
+      }
+      .cp-b {
+        flex: none;
+        max-width: 48%;
+        padding: 0.3em 0.75em;
+        border-radius: 99px;
+        background: var(--fill, var(--a1));
+        color: var(--on-a);
+        font-size: 1em;
+        font-weight: 800;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
 
       /* the credit: one line in the slide's own colours, part of its body,
