@@ -3297,6 +3297,7 @@ function trackChunk(r, m) {
   const t1 = t0 + m;
   const B = r.bufs;
   clearBuffers(B, m);
+  if (r.loop) feedLoop(r, t1);
   while (r.next < r.voices.length && r.voices[r.next].s < t1) {
     r.active.push(r.voices[r.next]);
     r.next += 1;
@@ -3321,34 +3322,41 @@ function trackChunk(r, m) {
  * in, and the effects run a moment first, unheard. `offset` is where it
  * starts, `length` how many samples are left; `voices` lists every note of
  * the track, `s` its start sample.
+ *
+ * `loop: true` makes it endless, for the deck: past the end of the body
+ * (`loopRegion`) it plays the body again and again, on its bar lines, with
+ * the notes and effects of one pass ringing into the next, and no ring-out.
+ * A sample number then counts on through the passes, and `fromSample` may be
+ * any of them.
  */
 export function createTrackRenderer(score, rate, options) {
   const sr = rate || SAMPLE_RATE;
   const tl = scoreTimeline(score, sr);
   const opt = options || {};
-  const from = Math.max(
-    0,
-    Math.min(tl.totalSamples, Math.round(opt.fromSample || 0)),
-  );
+  const loop = opt.loop ? loopRegion(score, sr) : null;
+  const want = Math.max(0, Math.round(opt.fromSample || 0));
+  const from = loop ? want : Math.min(tl.totalSamples, want);
   const track = buildTrack(score, sr, tl);
   const r = {
     offset: from,
-    length: tl.totalSamples - from,
+    length: loop ? Infinity : tl.totalSamples - from,
     rate: sr,
     starts: tl.starts,
     voices: track.voices,
     pos: 0,
-    end: tl.totalSamples,
+    end: loop ? Infinity : tl.totalSamples,
     next: 0,
     active: [],
     bus: createBus(score, sr, tl, track),
     bufs: newBuffers(),
     outL: new Float64Array(CHUNK),
     outR: new Float64Array(CHUNK),
+    loop,
     render(left, right, count) {
       return renderSlice(this, left, right, count);
     },
   };
+  if (loop) prepareLoop(r, track.kicks);
   if (from > 0) warmTo(r, from);
   return r;
 }
@@ -3356,6 +3364,17 @@ export function createTrackRenderer(score, rate, options) {
 /** Moves a fresh renderer to `from`: carried notes catch up, then the effects run in. */
 function warmTo(r, from) {
   const start = Math.max(0, from - Math.round(WARM_S * r.rate));
+  if (r.loop) {
+    // Passes that ended long before `start` cannot ring into it.
+    const L = r.loop.end - r.loop.start;
+    const skip = Math.floor((start - r.loop.end) / L) - 2;
+    if (skip > 0) {
+      r.voices = [];
+      r.bus.kicks = [];
+      r.loopAt = r.loop.end + skip * L;
+    }
+    feedLoop(r, start);
+  }
   const scratch = newBuffers();
   const voices = r.voices;
   let i = 0;
@@ -3395,6 +3414,170 @@ function renderSlice(r, left, right, count) {
     done += m;
   }
   return n;
+}
+
+// ------------------------------------------------------------ deck stream
+
+/**
+ * The part of the track the deck repeats once it has played past the body:
+ * `{ start, end }` in samples at `rate`, both on bar lines. It is the body's
+ * last bars before the closing slide (up to about 8, starting on a 4-bar
+ * phrase when the body allows), never the opener's sting. A track too short
+ * for that loops what it has.
+ */
+export function loopRegion(score, rate) {
+  const tl = scoreTimeline(score, rate);
+  const bar = (4 * 60 * tl.rate) / score.bpm;
+  const n = score.sections.length;
+  const bars = tl.beats / 4;
+  const line = (b) => Math.round(b * bar);
+  let lo = n > 1 ? Math.ceil(tl.startBeat[1] / 4 - 1e-9) : 1;
+  let hi = n > 1 ? Math.floor(tl.startBeat[n - 1] / 4 + 1e-9) : 0;
+  // No body between the opener and the closer: loop the closer's bars.
+  if (hi - lo < 1) hi = Math.floor(bars + 1e-9);
+  if (hi - lo < 1) lo = 0;
+  if (hi - lo < 1) return { start: 0, end: tl.totalSamples };
+  let start = Math.max(lo, hi - 8);
+  let best = -1;
+  for (let b = Math.max(lo, hi - 12); b <= hi - 4; b += 1)
+    if (
+      b % 4 === 0 &&
+      (best < 0 || Math.abs(hi - 8 - b) < Math.abs(hi - 8 - best))
+    )
+      best = b;
+  if (best >= 0) start = best;
+  return { start: line(start), end: line(hi) };
+}
+
+/** A fresh copy of a voice that has not run yet, `shift` samples later. */
+function cloneVoice(v, shift) {
+  const w = {};
+  for (const k in v) {
+    const x = v[k];
+    w[k] = x instanceof Float64Array ? x.slice() : x;
+  }
+  w.s += shift;
+  w.g += shift;
+  w.end += shift;
+  return w;
+}
+
+/** Lets a held note go at `end` at the latest. */
+function gateBy(v, end) {
+  if (!(v.g > end) || v.g === Infinity) return;
+  v.g = end;
+  if (v.kind === 3) v.end = v.g + v.relEnd + v.bursts * v.gapN;
+  else if (v.kind < 2) endOf(v);
+}
+
+/**
+ * Sets an endless renderer up: the notes of one pass of the loop (a note
+ * held into its start plays again from there), every note let go by the
+ * loop's end, nothing after it, and no ring-out.
+ */
+function prepareLoop(r, kicks) {
+  const a = r.loop.start;
+  const b = r.loop.end;
+  const pass = [];
+  for (let i = 0; i < r.voices.length; i += 1) {
+    const v = r.voices[i];
+    if (v.s >= a && v.s < b) pass.push(cloneVoice(v, 0));
+    else if (v.s < a && v.g > a && v.g !== Infinity && v.kind < 2) {
+      const w = cloneVoice(v, 0);
+      w.s = a;
+      endOf(w);
+      pass.push(w);
+    }
+  }
+  pass.sort((x, y) => x.s - y.s);
+  r.voices = r.voices.filter((v) => v.s < b);
+  for (let i = 0; i < r.voices.length; i += 1) gateBy(r.voices[i], b);
+  for (let i = 0; i < pass.length; i += 1) gateBy(pass[i], b);
+  r.pass = pass;
+  r.passKicks = kicks.filter((k) => k >= a && k < b);
+  r.loopAt = b;
+  r.bus.kicks = kicks.filter((k) => k < b);
+  r.bus.ring = { start: Infinity, k: 0 };
+}
+
+/** Queues the passes that start before `upTo`, dropping notes already played. */
+function feedLoop(r, upTo) {
+  const L = r.loop.end - r.loop.start;
+  while (r.loopAt < upTo) {
+    const shift = r.loopAt - r.loop.start;
+    const voices = r.voices.slice(r.next);
+    for (let i = 0; i < r.pass.length; i += 1)
+      voices.push(cloneVoice(r.pass[i], shift));
+    r.voices = voices;
+    r.next = 0;
+    const bus = r.bus;
+    const k = bus.kicks.slice(bus.ki);
+    for (let i = 0; i < r.passKicks.length; i += 1)
+      k.push(r.passKicks[i] + shift);
+    bus.kicks = k;
+    bus.ki = 0;
+    r.loopAt += L;
+  }
+}
+
+export const ACCENT_MS = 1000;
+
+/**
+ * A short accent in the score's own sound, for the deck to lay on a beat when
+ * the viewer changes slide: one bell note on the key's tonic and a light hat,
+ * through the mood's effects. `{ left, right }`, ACCENT_MS long, at the
+ * track's level before the master gain, fading to silence at its end.
+ */
+export function renderAccent(score, rate, level) {
+  const sr = rate || SAMPLE_RATE;
+  const tl = scoreTimeline(score, sr);
+  const c = buildContext(score, sr, tl);
+  c.keep = () => true;
+  const lv = level === undefined ? 1 : level;
+  const pal = c.pal;
+  const note = stepMidi(score, anchor(score, 0, 72));
+  addFm(
+    c,
+    0,
+    Math.round(0.25 * sr),
+    midiHz(note),
+    pal.bell,
+    pal.bell.amp * 0.8 * lv,
+    0.15,
+  );
+  addNoise(c, 0, 0, pal.hat, pal.hat.amp * 0.8 * lv, -0.15);
+  const bus = createBus(score, sr, tl, {
+    voices: c.voices,
+    kicks: [],
+    pal,
+    spb: c.spb,
+  });
+  bus.ring = { start: Infinity, k: 0 };
+  const len = Math.round((ACCENT_MS * sr) / 1000);
+  const left = new Float32Array(len);
+  const right = new Float32Array(len);
+  const B = newBuffers();
+  const outL = new Float64Array(CHUNK);
+  const outR = new Float64Array(CHUNK);
+  for (let t = 0; t < len; t += CHUNK) {
+    const m = Math.min(CHUNK, len - t);
+    clearBuffers(B, m);
+    for (let i = 0; i < c.voices.length; i += 1)
+      if (!c.voices[i].done) runVoice(c.voices[i], B, t, 0, m);
+    busChunk(bus, B, t, m, outL, outR);
+    for (let i = 0; i < m; i += 1) {
+      left[t + i] = outL[i];
+      right[t + i] = outR[i];
+    }
+  }
+  // The last 30% fades out, so the accent ends in silence.
+  const fade = Math.round(len * 0.3);
+  for (let i = 0; i < fade; i += 1) {
+    const g = 1 - (i + 1) / fade;
+    left[len - fade + i] *= g;
+    right[len - fade + i] *= g;
+  }
+  return { left, right };
 }
 
 // ------------------------------------------------------------------ master

@@ -127,8 +127,20 @@ export declare function scoreTimeline(score: Score, rate?: number): Timeline;
 export declare function createTrackRenderer(
   score: Score,
   rate?: number,
-  options?: { fromSample?: number },
+  options?: { fromSample?: number; loop?: boolean },
 ): TrackRenderer;
+/** The bars the deck repeats past the body, in samples, both on bar lines. */
+export declare function loopRegion(
+  score: Score,
+  rate?: number,
+): { start: number; end: number };
+export declare const ACCENT_MS: number;
+/** A short accent in the score's own sound, ACCENT_MS long. */
+export declare function renderAccent(
+  score: Score,
+  rate?: number,
+  level?: number,
+): { left: Float32Array; right: Float32Array };
 export declare function renderTrackRaw(
   score: Score,
   rate?: number,

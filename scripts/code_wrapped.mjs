@@ -5679,6 +5679,7 @@ function loadMedia(mediaManifestPath) {
 // ------------------------------------------------------------ deck music
 
 const ENGINE_PATH = path.join(SKILL_DIR, "scripts", "music", "engine.mjs");
+const STREAM_PATH = path.join(SKILL_DIR, "scripts", "music", "stream.mjs");
 const MUSIC_BLOCK_RE = /\/\*MUSIC\*\/([\s\S]*?)\/\*END\*\//;
 const SCORE_BLOCK_RE = /\/\*SCORE\*\/([\s\S]*?)\/\*ENDSCORE\*\//;
 // Network APIs the deck must never reach for: it is one offline file.
@@ -5692,12 +5693,19 @@ const NETWORK_API_RES = [
   /\bsendBeacon\b/,
 ];
 
-/** The engine's own text, ready to sit inside the deck's script: `export ` stripped. */
+/**
+ * The engine's own text and the deck's stream, ready to sit inside the deck's
+ * script: `export ` stripped.
+ */
 function engineForDeck() {
-  const text = fs
-    .readFileSync(ENGINE_PATH, "utf8")
-    .replace(/\r\n?/g, "\n")
-    .replace(/^export /gm, "");
+  const text = [ENGINE_PATH, STREAM_PATH]
+    .map((file) =>
+      fs
+        .readFileSync(file, "utf8")
+        .replace(/\r\n?/g, "\n")
+        .replace(/^export /gm, ""),
+    )
+    .join("\n");
   if (/<\/script|<!--|\/\*END\*\/|\/\*ENDSCORE\*\//i.test(text))
     throw new WrappedError("the music engine cannot sit inside a script");
   return text;
@@ -5710,7 +5718,7 @@ function engineForDeck() {
  */
 function musicBlock(scoreJson) {
   // The engine is built on the first tap, not when the page loads.
-  return `(() => {\nconst load = () => {\n${engineForDeck()}\nreturn Object.freeze({ createTrackRenderer, scoreTimeline });\n};\nreturn Object.freeze({ load, score: /*SCORE*/${scoreJson}/*ENDSCORE*/ });\n})()`;
+  return `(() => {\nconst load = () => {\n${engineForDeck()}\nreturn Object.freeze({ createTrackRenderer, scoreTimeline, loopRegion, renderAccent, createStream, STREAM_DRIFT_S });\n};\nreturn Object.freeze({ load, score: /*SCORE*/${scoreJson}/*ENDSCORE*/ });\n})()`;
 }
 
 const deckScores = new Map();

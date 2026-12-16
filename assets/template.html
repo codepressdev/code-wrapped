@@ -2156,14 +2156,17 @@
           held: false,
           seeking: false,
           last: 0,
+          // ms the deck has played, across slides: the music's clock.
+          clock: 0,
         };
         const motionOff = () =>
           reduce.matches && !root.dataset.mode.startsWith("video");
 
         // ---- sound: original music, silent until the button is tapped.
-        // MUSIC holds the score and the engine that renders it as one
-        // continuous track; it is rendered a slice at a time, a few seconds
-        // ahead, and the slices are scheduled back to back.
+        // MUSIC holds the score, the engine that renders it as one endless
+        // track and the stream that plays it: one continuous play that slide
+        // changes never stop or restart. It follows the deck's clock
+        // (state.clock), which runs while the deck plays.
         const snd = document.getElementById("snd");
         const sound = (() => {
           const none = {
@@ -2179,19 +2182,17 @@
           const score = MUSIC.score;
           if (score.sections.length !== slides.length) return none;
           const BUDGET_MS = 8;
-          const FADE_S = 0.12;
-          const LEAD_S = 0.05;
-          const AHEAD_S = 4;
           let ctx = null;
           let rate = 48000;
-          let chunk = 0;
           let sink = null;
           let phase = "off";
           let asked = false;
           let timer = 0;
           let play = null;
-          let engine = null;
+          let lib = null;
           let starts = null;
+          // The slide clock: track sample `pos` at deck clock `clock`.
+          let anchor = { pos: 0, clock: 0 };
 
           function setPhase(p) {
             phase = p;
@@ -2230,135 +2231,67 @@
             }
             return curve;
           }
+          // Where the slide clock is in the track, in samples; null while
+          // the deck is not playing.
+          const deckPos = () =>
+            asked
+              ? anchor.pos + ((state.clock - anchor.clock) * rate) / 1000
+              : null;
+          const slidePos = (i, ms) =>
+            starts[i] + Math.round((ms * rate) / 1000);
 
-          // How far ahead of the speaker the scheduled slices reach, in s.
-          const ahead = (p) =>
-            p.started ? p.base + p.sent / rate - ctx.currentTime : 0;
-          function push(p) {
-            const buf = ctx.createBuffer(2, p.n, rate);
-            buf.copyToChannel(p.l.subarray(0, p.n), 0);
-            buf.copyToChannel(p.rr.subarray(0, p.n), 1);
-            const now = ctx.currentTime;
-            if (!p.started) {
-              p.started = true;
-              p.base = now + LEAD_S;
-            }
-            // Rendering fell behind: the rest of the track starts a little
-            // later rather than skipping ahead.
-            if (p.base + p.sent / rate < now)
-              p.base = now + LEAD_S - p.sent / rate;
-            const src = ctx.createBufferSource();
-            src.buffer = buf;
-            src.connect(p.gain);
-            src.start(p.base + p.sent / rate);
-            p.sent += p.n;
-            p.n = 0;
-            p.sources.push(src);
-            src.onended = () => {
-              src.disconnect();
-              const x = p.sources.indexOf(src);
-              if (x >= 0) p.sources.splice(x, 1);
-              if (!p.sources.length && p.done) p.gain.disconnect();
-            };
-            if (p === play && phase === "loading") setPhase("on");
-          }
           function pump() {
             timer = 0;
             const p = play;
-            if (!ctx || phase === "off" || !p || p.done) return;
+            if (!ctx || phase === "off" || !p) return;
             const t0 = performance.now();
+            let wait = -1;
             try {
-              if (!p.r)
-                p.r = engine.createTrackRenderer(score, rate, {
-                  fromSample: p.from,
-                });
-              while (
-                !p.done &&
-                performance.now() - t0 < BUDGET_MS &&
-                ahead(p) < AHEAD_S
-              ) {
-                const want = Math.min(1024, chunk - p.n);
-                const got = p.r.render(
-                  p.l.subarray(p.n),
-                  p.rr.subarray(p.n),
-                  want,
-                );
-                p.n += got;
-                if (got < want) {
-                  p.done = true;
-                  p.r = null;
-                  if (p.n) push(p);
-                } else if (p.n >= chunk) push(p);
-              }
+              wait = p.pump(() => performance.now() - t0 < BUDGET_MS);
             } catch (e) {
               turnOff();
               return;
             }
-            if (!p.done) timer = setTimeout(pump, ahead(p) < AHEAD_S ? 0 : 250);
+            if (p === play && wait >= 0) timer = setTimeout(pump, wait);
           }
-          const kick = () => {
-            if (!timer && ctx && phase !== "off") timer = setTimeout(pump, 0);
-          };
-
-          function retire(p, fade) {
-            p.dead = true;
-            p.done = true;
-            p.r = null;
-            const t = ctx.currentTime;
-            if (fade && asked) {
-              p.gain.gain.cancelScheduledValues(t);
-              p.gain.gain.setValueAtTime(p.gain.gain.value, t);
-              p.gain.gain.linearRampToValueAtTime(0, t + FADE_S);
-            }
-            for (const src of p.sources) {
-              try {
-                src.stop(fade && asked ? t + FADE_S + 0.02 : 0);
-              } catch (e) {
-                /* already stopped */
-              }
-            }
-            // Nothing was scheduled yet: no slice's end will let it go.
-            if (!p.sources.length) p.gain.disconnect();
-          }
-          // Plays the track from slide i's start plus elapsedMs.
-          function begin(i, elapsedMs, fade) {
-            if (play) retire(play, fade);
-            const t = ctx.currentTime;
-            const g = ctx.createGain();
-            g.connect(sink);
-            if (fade) {
-              g.gain.setValueAtTime(0, t);
-              g.gain.linearRampToValueAtTime(1, t + 0.01);
-            }
-            play = {
-              r: null,
-              from: starts[i] + Math.round((elapsedMs * rate) / 1000),
-              gain: g,
-              base: 0,
-              sent: 0,
-              started: false,
-              sources: [],
-              l: new Float32Array(chunk),
-              rr: new Float32Array(chunk),
-              n: 0,
-              done: false,
-              dead: false,
-            };
+          // Starts the one play at slide i plus ms, retiring the last one.
+          function begin(i, ms, fade) {
+            if (play) play.stop();
+            anchor = { pos: slidePos(i, ms), clock: state.clock };
+            const p = lib.createStream({
+              engine: lib,
+              score,
+              ctx,
+              sink,
+              from: anchor.pos,
+              deck: deckPos,
+              fadeIn: fade,
+              onstart() {
+                if (p === play && phase === "loading") setPhase("on");
+              },
+            });
+            play = p;
             clearTimeout(timer);
             timer = 0;
-            kick();
+            timer = setTimeout(pump, 0);
           }
 
-          // A slide began. When the deck moves on by itself the track simply
-          // carries on: every hold is whole bars of its tempo. A tap, key or
-          // back starts the track again from that slide's point in it.
+          // A slide began. The music runs on whatever moved the deck; a
+          // change the viewer made gets an accent on the next beat.
           function slideChanged(i, auto) {
-            if (!live() || state.seeking || !engine || auto) return;
-            begin(i, 0, true);
+            if (!live() || state.seeking || !play || auto) return;
+            play.nav();
           }
+          // After a seek: the stream follows a seek that lands where it
+          // already is; any other moves it to the seek's point.
           function resync() {
-            if (!live() || !engine) return;
-            begin(state.i, state.t, true);
+            if (!live() || !lib) return;
+            const pos = slidePos(state.i, state.t);
+            const at = play && play.started ? play.heard() : null;
+            const near =
+              at !== null && Math.abs(at - pos) <= lib.STREAM_DRIFT_S * rate;
+            if (near) anchor = { pos, clock: state.clock };
+            else begin(state.i, state.t, true);
             sync();
           }
           function turnOn() {
@@ -2370,7 +2303,6 @@
                   ctx = new Ctor();
                 }
                 rate = ctx.sampleRate;
-                chunk = Math.round(rate * 0.25);
                 const master = ctx.createGain();
                 master.gain.value = Math.pow(10, score.master.gainDb / 20);
                 const shaper = ctx.createWaveShaper();
@@ -2399,8 +2331,8 @@
             timer = 0;
             if (phase === "off") return;
             try {
-              engine = engine || MUSIC.load();
-              starts = starts || engine.scoreTimeline(score, rate).starts;
+              lib = lib || MUSIC.load();
+              starts = starts || lib.scoreTimeline(score, rate).starts;
               begin(state.i, state.t, false);
               sync();
             } catch (e) {
@@ -2411,7 +2343,7 @@
             clearTimeout(timer);
             timer = 0;
             if (ctx) {
-              if (play) retire(play, false);
+              if (play) play.stop();
               play = null;
               asked = false;
               ctx.suspend().catch(() => {});
@@ -2428,6 +2360,10 @@
             get phase() {
               return phase;
             },
+            /** The play now (for tests): null when sound is off. */
+            get play() {
+              return play;
+            },
           };
         })();
         snd.hidden = !sound.available;
@@ -2435,7 +2371,11 @@
           e.stopPropagation();
           sound.toggle();
         });
-        document.addEventListener("visibilitychange", sound.sync);
+        document.addEventListener("visibilitychange", () => {
+          // A hidden tab draws no frames: its time is not the deck's.
+          state.last = 0;
+          sound.sync();
+        });
 
         // ---- share: only for a deck served from a web address. It opens the
         // browser's share sheet for this page, or copies its address; the deck
@@ -2620,6 +2560,7 @@
 
         function go(i, auto) {
           i = Math.max(0, Math.min(slides.length - 1, i));
+          const moved = state.i !== i;
           const prev = slides[state.i];
           if (prev && state.i !== i) {
             prev.classList.remove("on");
@@ -2628,7 +2569,9 @@
           }
           state.i = i;
           state.t = 0;
-          sound.slide(i, auto);
+          // Not a change the viewer hears: the deck moving on by itself, or
+          // the same slide again.
+          sound.slide(i, auto || !moved);
           const el = slides[i];
           el.removeAttribute("aria-hidden");
           restart(el);
@@ -2676,9 +2619,15 @@
           state.last = now;
           if (state.playing && !state.held && !state.seeking) {
             state.t += dt;
+            state.clock += dt;
             if (state.t >= durations[state.i]) {
-              if (state.i < slides.length - 1) go(state.i + 1, true);
-              else {
+              if (state.i < slides.length - 1) {
+                // The time past the hold carries over, so slide changes
+                // stay on the music's bar lines.
+                const over = state.t - durations[state.i];
+                go(state.i + 1, true);
+                state.t = Math.min(over, durations[state.i]);
+              } else {
                 state.t = durations[state.i];
               }
             }
