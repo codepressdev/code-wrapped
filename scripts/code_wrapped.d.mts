@@ -115,11 +115,13 @@ export interface Deps {
   randomInt?: (min: number, max: number) => number;
 }
 
-/** A Wrapped's music take: the seed and mood its score is composed from. */
-export interface MusicTake {
-  seed: number;
-  mood: import("./music/engine.mjs").Mood;
-}
+/**
+ * A Wrapped's music take: the seed, and the built-in mood or the person's own
+ * style, its score is composed from.
+ */
+export type MusicTake =
+  | { seed: number; mood: import("./music/engine.mjs").Mood; style?: never }
+  | { seed: number; style: import("./music/engine.mjs").Style; mood?: never };
 
 export interface GroupSpec {
   name: string;
@@ -866,9 +868,11 @@ export declare function render(
     "no-credit"?: boolean;
     /** The music's mood; a first render draws one at random. */
     mood?: string;
+    /** A style file of the person's own (not with mood); the deck records it. */
+    style?: string;
     /** The music's seed; a first render draws one at random, a re-render keeps the deck's. */
     seed?: string | number;
-    /** Draw a fresh seed (and mood, unless --mood) instead of keeping the deck's. */
+    /** Draw a fresh seed (and a built-in mood, unless --mood or --style) instead of keeping the deck's. */
     "new-music"?: boolean;
   },
   deps?: Pick<Deps, "randomInt">,
@@ -880,7 +884,16 @@ export declare function render(
   /** Where the deck's theme came from. */
   theme: "stories" | "scan" | "fallback";
   /** The deck's music take and what it composed; null without sound. */
-  music: (MusicTake & { key: string; mode: string; bpm: number }) | null;
+  music: {
+    seed: number;
+    /** The built-in mood, or null when the deck plays its own style. */
+    mood: import("./music/engine.mjs").Mood | null;
+    /** Whether the deck plays a style of the person's own. */
+    style: boolean;
+    key: string;
+    mode: string;
+    bpm: number;
+  } | null;
 };
 export declare function parseHtmlSurfaces(html: string): HtmlSurfaces;
 /** The deck gate: number parity, media gate and leak scan. Reused by the video export. */
@@ -1030,7 +1043,9 @@ export interface VideoDeps {
 
 /** The original score of one cut, as composed for its video. */
 export interface VideoMusic {
-  mood: string;
+  /** The built-in mood, or null with a style of the person's own. */
+  mood: string | null;
+  style: boolean;
   key: string;
   mode: string;
   seed: number;
@@ -1109,6 +1124,10 @@ export declare function music(
   options: CliOptions,
   deps?: Pick<Deps, "randomInt">,
 ): MusicCommandResult;
+/** A built-in mood as a style, every field written out (`music --print-style`). */
+export declare function printStyle(
+  mood: string,
+): import("./music/engine.mjs").Style;
 /** A fresh random take; `randomInt` defaults to node:crypto's. */
 export declare function drawTake(options?: {
   mood?: import("./music/engine.mjs").Mood;

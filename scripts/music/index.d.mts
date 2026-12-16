@@ -1,4 +1,4 @@
-import type { MusicSlide, Mood, Score } from "./engine.mjs";
+import type { MusicSlide, Mood, Score, Style } from "./engine.mjs";
 import type { CutPlan, DeckSlide } from "../code_wrapped.mjs";
 
 export * from "./engine.mjs";
@@ -32,6 +32,8 @@ export declare function musicForStructure(
   structure: MusicSlide[],
   options?: {
     mood?: Mood;
+    /** A style object instead of a mood (see validateStyle). */
+    style?: Style | Record<string, unknown>;
     seed?: number;
     score?: Score;
     sampleRate?: number;
@@ -40,3 +42,5 @@ export declare function musicForStructure(
   },
 ): MusicResult;
 export declare function formatScore(score: Score): string;
+/** A style as readable JSON, one field per line. */
+export declare function formatStyle(style: Style): string;

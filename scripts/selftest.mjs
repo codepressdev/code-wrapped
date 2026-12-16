@@ -576,6 +576,75 @@ check("music reads only the deck's slide structure", () => {
 });
 
 check(
+  "a style of your own plays, and a printed mood plays as that mood",
+  () => {
+    const style = path.join(scratch, "warm-style.json");
+    writeFileSync(style, ok(["music", "--print-style", "warm"]));
+    const take = (flags, file) =>
+      ok([
+        "music",
+        "--html",
+        deck.html,
+        "--cut",
+        "short",
+        "--seed",
+        "7",
+        ...flags,
+        "--out",
+        file,
+      ]);
+    const byMood = path.join(scratch, "by-mood.wav");
+    const byStyle = path.join(scratch, "by-style.wav");
+    take(["--mood", "warm"], byMood);
+    take(["--style", style], byStyle);
+    assert.ok(readFileSync(byMood).equals(readFileSync(byStyle)));
+    const chiptune = path.join(scratch, "chiptune.wav");
+    const example = path.join(
+      HERE,
+      "..",
+      "references",
+      "styles",
+      "chiptune.json",
+    );
+    take(["--style", example], chiptune);
+    assert.ok(!readFileSync(chiptune).equals(readFileSync(byMood)));
+    // A style with a field out of range, or with --mood, writes nothing.
+    const bad = path.join(scratch, "bad-style.json");
+    writeFileSync(
+      bad,
+      JSON.stringify({ ...JSON.parse(readFileSync(style, "utf8")), swing: 2 }),
+    );
+    const refused = cli([
+      "music",
+      "--html",
+      deck.html,
+      "--style",
+      bad,
+      "--out",
+      path.join(scratch, "bad.wav"),
+    ]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /style\.swing/);
+    const both = cli([
+      "music",
+      "--html",
+      deck.html,
+      "--style",
+      style,
+      "--mood",
+      "warm",
+      "--out",
+      path.join(scratch, "both.wav"),
+    ]);
+    assert.equal(both.status, 1);
+    assert.ok(
+      !existsSync(path.join(scratch, "bad.wav")) &&
+        !existsSync(path.join(scratch, "both.wav")),
+    );
+  },
+);
+
+check(
   "the deck's sound button plays the score music prints, and the audit guards it",
   () => {
     const stories = path.join(scratch, "sound-stories.json");

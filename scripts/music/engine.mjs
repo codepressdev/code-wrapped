@@ -172,10 +172,17 @@ const SCALES = {
   lydian: [0, 2, 4, 6, 7, 9, 11],
 };
 
+/** The score's scale: its mode's, or the style's own (semitones from the tonic). */
+function scaleOf(score) {
+  return score.mode === "scale" ? score.style.scale : SCALES[score.mode];
+}
+
 /** The MIDI note of scale step `idx` counted from the key's tonic (step 0, near middle C). */
 function stepMidi(score, idx) {
-  const oct = Math.floor(idx / 7);
-  return 60 + KEY_PC[score.key] + SCALES[score.mode][idx - oct * 7] + 12 * oct;
+  const scale = scaleOf(score);
+  const n = scale.length;
+  const oct = Math.floor(idx / n);
+  return 60 + KEY_PC[score.key] + scale[idx - oct * n] + 12 * oct;
 }
 
 function midiHz(m) {
@@ -191,9 +198,10 @@ function fold(m, lo, hi) {
 
 /** The scale step of chord degree `root` (0-6) moved by octaves so it sounds in [lo, lo + 12). */
 function anchor(score, root, lo) {
+  const n = scaleOf(score).length;
   let idx = root;
-  while (stepMidi(score, idx) < lo) idx += 7;
-  while (stepMidi(score, idx) >= lo + 12) idx -= 7;
+  while (stepMidi(score, idx) < lo) idx += n;
+  while (stepMidi(score, idx) >= lo + 12) idx -= n;
   return idx;
 }
 
@@ -209,7 +217,8 @@ function voicing(score, root, steps, lo) {
   return notes;
 }
 
-function isMinorish(mode) {
+function isMinorish(mode, scale) {
+  if (mode === "scale") return scale.indexOf(3) >= 0 && scale.indexOf(4) < 0;
   return mode === "minor" || mode === "dorian";
 }
 
@@ -308,13 +317,23 @@ function noisePatch(o) {
   };
 }
 
-// ---------------------------------------------------------------- palettes
+// ------------------------------------------------------------------ styles
 
-// A mood is a key and mode choice, a tempo range, chord progressions (scale
-// degrees, all diatonic), which layers each part plays, the instruments, the
-// grooves, and the room they sit in. Every tempo is at most 120 bpm, so a bar
-// lasts at least 2 s and one bar per slide always meets the 2 s floor.
-const PALETTES = {
+// A style is everything a track's sound is made of, as plain data: a key and
+// mode choice (or a scale of its own), a tempo range, chord progressions
+// (scale degrees), which layers each part plays, the instruments, the grooves
+// and the room they sit in. It holds numbers, `true`/`false` and names from
+// the fixed lists only, so it can carry no words. A seed picks the key, mode,
+// tempo, progressions and groove variations within it.
+//
+// The four moods are the built-in styles below. A person's agent can write
+// its own style (start from `music --print-style <mood>`); validateStyle says
+// what is allowed, field by field.
+//
+// The built-in moods keep their tempo at most 120 bpm, so a bar lasts at
+// least 2 s; a faster style gives each slide of a video cut enough whole bars
+// to meet the 2 s floor (see snapBars).
+const STYLES = {
   // Synth-pop: wide detuned saws, a plucked arpeggio, octave-pumping bass,
   // four on the floor with a clap, open hats on the off-beats.
   bright: {
@@ -352,7 +371,10 @@ const PALETTES = {
       breakdown: ["pad", "arp", "keys", "lead", "hat", "bass", "perc"],
       outro: ["pad"],
     },
-    pad: synth({
+    openParts: ["build", "drop"],
+    crackle: false,
+    pad: {
+      type: "synth",
       osc: [
         [1, 0, -9, 0.5],
         [1, 0, 9, 0.5],
@@ -370,10 +392,11 @@ const PALETTES = {
       rv: 0.45,
       dl: 0.04,
       duck: 1,
-    }),
+    },
     padSteps: [0, 2, 4, 7],
     padLo: 55,
-    arp: synth({
+    arp: {
+      type: "synth",
       osc: [
         [1, 0, -6, 0.55],
         [2, 0, 6, 0.45],
@@ -390,10 +413,11 @@ const PALETTES = {
       rv: 0.25,
       dl: 0.32,
       duck: 0.6,
-    }),
+    },
     arpSteps: [0, 2, 4, 7, 9, 7, 4, 2],
     arpLo: 64,
-    bass: synth({
+    bass: {
+      type: "synth",
       osc: [
         [1, 0, 0, 0.65],
         [0, -12, 0, 0.6],
@@ -409,7 +433,7 @@ const PALETTES = {
       amp: 0.2,
       rv: 0,
       duck: 1,
-    }),
+    },
     bassPat: [
       [0, 0.45, 0, 1],
       [0.5, 0.4, 7, 0.75],
@@ -420,7 +444,8 @@ const PALETTES = {
       [3, 0.45, 0, 0.9],
       [3.5, 0.5, 99, 0.8],
     ],
-    keys: fm({
+    keys: {
+      type: "fm",
       ratio: 1,
       i0: 0.5,
       i1: 0.06,
@@ -435,7 +460,7 @@ const PALETTES = {
       rv: 0.3,
       dl: 0.12,
       duck: 1,
-    }),
+    },
     keysPat: [
       [0, 0.4, 1],
       [0.75, 0.25, 0.65],
@@ -445,7 +470,8 @@ const PALETTES = {
     ],
     keysSteps: [0, 2, 4, 7],
     keysLo: 60,
-    lead: synth({
+    lead: {
+      type: "synth",
       osc: [
         [2, 0, -5, 0.55],
         [1, 0, 6, 0.45],
@@ -463,9 +489,10 @@ const PALETTES = {
       amp: 0.09,
       rv: 0.3,
       dl: 0.3,
-    }),
+    },
     leadLo: 67,
-    bell: fm({
+    bell: {
+      type: "fm",
       ratio: 3.5,
       i0: 0.6,
       i1: 0.02,
@@ -476,8 +503,9 @@ const PALETTES = {
       amp: 0.07,
       rv: 0.4,
       dl: 0.2,
-    }),
-    kick: kickPatch({
+    },
+    kick: {
+      type: "kick",
       f0: 155,
       f1: 50,
       pd: 0.03,
@@ -485,7 +513,7 @@ const PALETTES = {
       click: 0.25,
       drive: 1.6,
       amp: 0.3,
-    }),
+    },
     kickPat: [
       [
         [0, 1],
@@ -494,7 +522,8 @@ const PALETTES = {
         [3, 0.95],
       ],
     ],
-    snare: noisePatch({
+    snare: {
+      type: "noise",
       mode: 1,
       cut: 1400,
       q: 0.9,
@@ -505,27 +534,29 @@ const PALETTES = {
       toneHz: 210,
       amp: 0.48,
       rv: 0.25,
-    }),
+    },
     snarePat: [
       [1, 1],
       [3, 1],
     ],
-    hat: noisePatch({
+    hat: {
+      type: "noise",
       mode: 2,
       cut: 7500,
       q: 1,
       d: 0.035,
       amp: 0.06,
       rv: 0.05,
-    }),
-    open: noisePatch({
+    },
+    open: {
+      type: "noise",
       mode: 2,
       cut: 7000,
       q: 1,
       d: 0.22,
       amp: 0.05,
       rv: 0.12,
-    }),
+    },
     hatPats: [
       [[0.5, 1]],
       [
@@ -540,7 +571,8 @@ const PALETTES = {
       ],
     ],
     openPat: [[0.5, 1]],
-    perc: noisePatch({
+    perc: {
+      type: "noise",
       mode: 1,
       cut: 6000,
       q: 1.2,
@@ -548,7 +580,7 @@ const PALETTES = {
       d: 0.05,
       amp: 0.035,
       rv: 0.1,
-    }),
+    },
     percPat: [
       [0.25, 0.7],
       [0.75, 1],
@@ -559,14 +591,15 @@ const PALETTES = {
       [3.25, 0.7],
       [3.75, 0.9],
     ],
-    crash: noisePatch({
+    crash: {
+      type: "noise",
       mode: 2,
       cut: 5000,
       q: 0.7,
       d: 0.55,
       amp: 0.07,
       rv: 0.35,
-    }),
+    },
     room: 0.82,
     damp: 0.35,
     wet: 0.9,
@@ -604,7 +637,10 @@ const PALETTES = {
       breakdown: ["keys", "pad", "perc", "lead", "bass", "hat"],
       outro: ["pad"],
     },
-    pad: synth({
+    openParts: ["build", "drop"],
+    crackle: true,
+    pad: {
+      type: "synth",
       osc: [
         [3, 0, -6, 0.6],
         [1, 0, 7, 0.35],
@@ -620,10 +656,11 @@ const PALETTES = {
       amp: 0.076,
       rv: 0.5,
       duck: 0.4,
-    }),
+    },
     padSteps: [0, 2, 4, 6],
     padLo: 53,
-    arp: synth({
+    arp: {
+      type: "synth",
       osc: [[3, 0, 0, 1]],
       a: 0.003,
       d: 0.3,
@@ -635,10 +672,11 @@ const PALETTES = {
       amp: 0.065,
       rv: 0.3,
       dl: 0.2,
-    }),
+    },
     arpSteps: [0, 4, 7, 9],
     arpLo: 64,
-    bass: synth({
+    bass: {
+      type: "synth",
       osc: [
         [0, 0, 0, 0.85],
         [3, 12, 0, 0.18],
@@ -654,14 +692,15 @@ const PALETTES = {
       amp: 0.3,
       rv: 0,
       duck: 0.4,
-    }),
+    },
     bassPat: [
       [0, 1.4, 0, 1],
       [1.5, 0.45, 0, 0.7],
       [2.5, 0.9, 4, 0.85],
       [3.5, 0.5, 99, 0.75],
     ],
-    keys: fm({
+    keys: {
+      type: "fm",
       ratio: 1,
       i0: 0.42,
       i1: 0.08,
@@ -680,7 +719,7 @@ const PALETTES = {
       rv: 0.35,
       dl: 0.05,
       duck: 0.4,
-    }),
+    },
     keysPat: [
       [0, 1.4, 1],
       [1.75, 0.5, 0.7],
@@ -688,7 +727,8 @@ const PALETTES = {
     ],
     keysSteps: [0, 2, 4, 6, 8],
     keysLo: 55,
-    lead: synth({
+    lead: {
+      type: "synth",
       osc: [
         [3, 0, 0, 0.8],
         [0, 12, 0, 0.25],
@@ -707,9 +747,10 @@ const PALETTES = {
       amp: 0.083,
       rv: 0.4,
       dl: 0.25,
-    }),
+    },
     leadLo: 64,
-    bell: fm({
+    bell: {
+      type: "fm",
       ratio: 2,
       i0: 0.4,
       i1: 0.03,
@@ -721,8 +762,9 @@ const PALETTES = {
       amp: 0.06,
       rv: 0.45,
       dl: 0.15,
-    }),
-    kick: kickPatch({
+    },
+    kick: {
+      type: "kick",
       f0: 115,
       f1: 46,
       pd: 0.04,
@@ -730,7 +772,7 @@ const PALETTES = {
       click: 0.08,
       drive: 1.3,
       amp: 0.26,
-    }),
+    },
     kickPat: [
       [
         [0, 1],
@@ -743,7 +785,8 @@ const PALETTES = {
         [2.5, 0.85],
       ],
     ],
-    snare: noisePatch({
+    snare: {
+      type: "noise",
       mode: 1,
       cut: 1900,
       q: 0.7,
@@ -754,13 +797,14 @@ const PALETTES = {
       toneD: 0.05,
       amp: 0.48,
       rv: 0.25,
-    }),
+    },
     snarePat: [
       [1, 1],
       [3, 1],
       [3.75, 0.25],
     ],
-    hat: noisePatch({
+    hat: {
+      type: "noise",
       mode: 2,
       cut: 7000,
       q: 0.9,
@@ -768,15 +812,16 @@ const PALETTES = {
       d: 0.03,
       amp: 0.05,
       rv: 0.05,
-    }),
-    open: noisePatch({
+    },
+    open: {
+      type: "noise",
       mode: 2,
       cut: 6500,
       q: 0.9,
       d: 0.16,
       amp: 0.035,
       rv: 0.1,
-    }),
+    },
     hatPats: [
       [
         [0, 0.8],
@@ -795,7 +840,8 @@ const PALETTES = {
       ],
     ],
     openPat: [],
-    perc: noisePatch({
+    perc: {
+      type: "noise",
       mode: 1,
       cut: 5200,
       q: 1.1,
@@ -803,7 +849,7 @@ const PALETTES = {
       d: 0.045,
       amp: 0.03,
       rv: 0.12,
-    }),
+    },
     percPat: [
       [0.5, 0.8],
       [1.25, 0.5],
@@ -812,15 +858,15 @@ const PALETTES = {
       [3.5, 1],
       [3.75, 0.5],
     ],
-    crackle: true,
-    crash: noisePatch({
+    crash: {
+      type: "noise",
       mode: 2,
       cut: 4200,
       q: 0.6,
       d: 0.6,
       amp: 0.035,
       rv: 0.4,
-    }),
+    },
     room: 0.8,
     damp: 0.5,
     wet: 0.85,
@@ -858,7 +904,10 @@ const PALETTES = {
       breakdown: ["pad", "arp", "lead", "keys", "bass"],
       outro: ["pad"],
     },
-    pad: synth({
+    openParts: ["build", "drop"],
+    crackle: false,
+    pad: {
+      type: "synth",
       osc: [
         [1, 0, -12, 0.5],
         [1, 0, 12, 0.5],
@@ -876,10 +925,11 @@ const PALETTES = {
       rv: 0.6,
       dl: 0.05,
       duck: 0.7,
-    }),
+    },
     padSteps: [0, 2, 4, 7],
     padLo: 53,
-    arp: synth({
+    arp: {
+      type: "synth",
       osc: [
         [1, 0, -4, 0.6],
         [1, 12, 4, 0.25],
@@ -896,10 +946,11 @@ const PALETTES = {
       rv: 0.35,
       dl: 0.45,
       duck: 0.5,
-    }),
+    },
     arpSteps: [0, 4, 7, 9, 7, 4, 2, 4],
     arpLo: 60,
-    bass: synth({
+    bass: {
+      type: "synth",
       osc: [
         [1, 0, -5, 0.5],
         [1, 0, 5, 0.5],
@@ -916,7 +967,7 @@ const PALETTES = {
       amp: 0.18,
       rv: 0,
       duck: 1,
-    }),
+    },
     bassPat: [
       [0, 0.45, 0, 1],
       [0.5, 0.45, 0, 0.7],
@@ -927,7 +978,8 @@ const PALETTES = {
       [3, 0.45, 7, 0.85],
       [3.5, 0.5, 4, 0.75],
     ],
-    keys: fm({
+    keys: {
+      type: "fm",
       ratio: 3.01,
       i0: 0.35,
       i1: 0.02,
@@ -940,14 +992,15 @@ const PALETTES = {
       amp: 0.05,
       rv: 0.6,
       dl: 0.35,
-    }),
+    },
     keysPat: [
       [0, 2, 1],
       [2.5, 1.5, 0.7],
     ],
     keysSteps: [0, 4, 7, 9],
     keysLo: 67,
-    lead: synth({
+    lead: {
+      type: "synth",
       osc: [
         [1, 0, -7, 0.5],
         [1, 0, 7, 0.5],
@@ -966,9 +1019,10 @@ const PALETTES = {
       amp: 0.075,
       rv: 0.5,
       dl: 0.45,
-    }),
+    },
     leadLo: 64,
-    bell: fm({
+    bell: {
+      type: "fm",
       ratio: 3.01,
       i0: 0.5,
       i1: 0.02,
@@ -979,8 +1033,9 @@ const PALETTES = {
       amp: 0.06,
       rv: 0.6,
       dl: 0.35,
-    }),
-    kick: kickPatch({
+    },
+    kick: {
+      type: "kick",
       f0: 140,
       f1: 45,
       pd: 0.035,
@@ -988,7 +1043,7 @@ const PALETTES = {
       click: 0.15,
       drive: 1.5,
       amp: 0.32,
-    }),
+    },
     kickPat: [
       [
         [0, 1],
@@ -1000,7 +1055,8 @@ const PALETTES = {
         [2.5, 0.8],
       ],
     ],
-    snare: noisePatch({
+    snare: {
+      type: "noise",
       mode: 1,
       cut: 1500,
       q: 0.6,
@@ -1011,10 +1067,26 @@ const PALETTES = {
       toneD: 0.07,
       amp: 0.576,
       rv: 0.7,
-    }),
+    },
     snarePat: [[2, 1]],
-    hat: noisePatch({ mode: 2, cut: 8000, q: 1, d: 0.03, amp: 0.045, rv: 0.1 }),
-    open: noisePatch({ mode: 2, cut: 7500, q: 1, d: 0.2, amp: 0.03, rv: 0.2 }),
+    hat: {
+      type: "noise",
+      mode: 2,
+      cut: 8000,
+      q: 1,
+      d: 0.03,
+      amp: 0.045,
+      rv: 0.1,
+    },
+    open: {
+      type: "noise",
+      mode: 2,
+      cut: 7500,
+      q: 1,
+      d: 0.2,
+      amp: 0.03,
+      rv: 0.2,
+    },
     hatPats: [
       [[0.5, 1]],
       [
@@ -1029,7 +1101,8 @@ const PALETTES = {
       ],
     ],
     openPat: [[3.5, 1]],
-    perc: noisePatch({
+    perc: {
+      type: "noise",
       mode: 1,
       cut: 3000,
       q: 1.4,
@@ -1037,19 +1110,20 @@ const PALETTES = {
       amp: 0.03,
       rv: 0.4,
       dl: 0.3,
-    }),
+    },
     percPat: [
       [1.75, 1],
       [3.25, 0.7],
     ],
-    crash: noisePatch({
+    crash: {
+      type: "noise",
       mode: 2,
       cut: 4500,
       q: 0.6,
       d: 0.8,
       amp: 0.06,
       rv: 0.6,
-    }),
+    },
     room: 0.9,
     damp: 0.4,
     wet: 1.1,
@@ -1087,7 +1161,10 @@ const PALETTES = {
       breakdown: ["pad", "keys", "arp", "lead", "hat", "perc", "bass", "kick"],
       outro: ["pad"],
     },
-    pad: synth({
+    openParts: ["intro", "build", "drop", "breakdown", "outro"],
+    crackle: false,
+    pad: {
+      type: "synth",
       osc: [
         [1, 0, -10, 0.5],
         [1, 0, 10, 0.5],
@@ -1103,10 +1180,11 @@ const PALETTES = {
       amp: 0.068,
       rv: 0.45,
       duck: 1,
-    }),
+    },
     padSteps: [0, 2, 4, 7],
     padLo: 55,
-    arp: synth({
+    arp: {
+      type: "synth",
       osc: [[2, 0, 0, 1]],
       a: 0.002,
       d: 0.12,
@@ -1120,10 +1198,11 @@ const PALETTES = {
       rv: 0.25,
       dl: 0.35,
       duck: 0.6,
-    }),
+    },
     arpSteps: [0, 7, 4, 9, 2, 7, 4, 11],
     arpLo: 64,
-    bass: synth({
+    bass: {
+      type: "synth",
       osc: [
         [2, 0, 0, 0.55],
         [1, 0, 7, 0.35],
@@ -1140,7 +1219,7 @@ const PALETTES = {
       amp: 0.19,
       rv: 0,
       duck: 1,
-    }),
+    },
     bassPat: [
       [0.5, 0.35, 0, 1],
       [1.5, 0.35, 0, 0.9],
@@ -1148,7 +1227,8 @@ const PALETTES = {
       [3.25, 0.2, 7, 0.6],
       [3.5, 0.5, 0, 0.9],
     ],
-    keys: synth({
+    keys: {
+      type: "synth",
       osc: [
         [1, 0, -10, 0.45],
         [1, 0, 10, 0.45],
@@ -1166,7 +1246,7 @@ const PALETTES = {
       rv: 0.35,
       dl: 0.28,
       duck: 1,
-    }),
+    },
     keysPat: [
       [0.5, 0.25, 0.8],
       [1.25, 0.25, 0.6],
@@ -1176,7 +1256,8 @@ const PALETTES = {
     ],
     keysSteps: [0, 2, 4, 6],
     keysLo: 58,
-    lead: synth({
+    lead: {
+      type: "synth",
       osc: [
         [1, 0, -6, 0.5],
         [2, 0, 6, 0.4],
@@ -1194,9 +1275,10 @@ const PALETTES = {
       amp: 0.075,
       rv: 0.3,
       dl: 0.32,
-    }),
+    },
     leadLo: 67,
-    bell: fm({
+    bell: {
+      type: "fm",
       ratio: 2.01,
       i0: 0.7,
       i1: 0.03,
@@ -1207,8 +1289,9 @@ const PALETTES = {
       amp: 0.06,
       rv: 0.35,
       dl: 0.25,
-    }),
-    kick: kickPatch({
+    },
+    kick: {
+      type: "kick",
       f0: 170,
       f1: 50,
       pd: 0.028,
@@ -1216,7 +1299,7 @@ const PALETTES = {
       click: 0.35,
       drive: 1.8,
       amp: 0.32,
-    }),
+    },
     kickPat: [
       [
         [0, 1],
@@ -1225,7 +1308,8 @@ const PALETTES = {
         [3, 1],
       ],
     ],
-    snare: noisePatch({
+    snare: {
+      type: "noise",
       mode: 1,
       cut: 1250,
       q: 0.9,
@@ -1234,20 +1318,29 @@ const PALETTES = {
       gap: 0.01,
       amp: 0.528,
       rv: 0.25,
-    }),
+    },
     snarePat: [
       [1, 1],
       [3, 1],
     ],
-    hat: noisePatch({
+    hat: {
+      type: "noise",
       mode: 2,
       cut: 8500,
       q: 1.1,
       d: 0.025,
       amp: 0.045,
       rv: 0.04,
-    }),
-    open: noisePatch({ mode: 2, cut: 7500, q: 1, d: 0.2, amp: 0.06, rv: 0.08 }),
+    },
+    open: {
+      type: "noise",
+      mode: 2,
+      cut: 7500,
+      q: 1,
+      d: 0.2,
+      amp: 0.06,
+      rv: 0.08,
+    },
     hatPats: [
       [],
       [
@@ -1268,7 +1361,8 @@ const PALETTES = {
       [2.5, 1],
       [3.5, 1],
     ],
-    perc: noisePatch({
+    perc: {
+      type: "noise",
       mode: 1,
       cut: 2200,
       q: 2,
@@ -1280,20 +1374,21 @@ const PALETTES = {
       toneD: 0.04,
       amp: 0.05,
       rv: 0.15,
-    }),
+    },
     percPat: [
       [0.75, 0.8],
       [2.25, 1],
       [3.75, 0.7],
     ],
-    crash: noisePatch({
+    crash: {
+      type: "noise",
       mode: 2,
       cut: 5500,
       q: 0.7,
       d: 0.5,
       amp: 0.07,
       rv: 0.3,
-    }),
+    },
     room: 0.78,
     damp: 0.4,
     wet: 0.75,
@@ -1305,6 +1400,536 @@ const PALETTES = {
     comp: 0.4,
   },
 };
+
+/** The instrument kinds a style can use: subtractive, two-operator FM, kick drum, shaped noise. */
+export const PATCH_TYPES = ["synth", "fm", "kick", "noise"];
+/** An oscillator's wave, by index: 0 sine, 1 saw, 2 square, 3 triangle. */
+export const WAVES = ["sine", "saw", "square", "triangle"];
+
+// Each instrument kind's fields: [lowest, highest, whole number]. A field a
+// style leaves out takes the engine's default (`music --print-style` shows
+// every one). A synth also has `osc`: 1 to 4 oscillators, each
+// [wave index, semitones, cents, level].
+const PATCH_FIELDS = {
+  synth: {
+    a: [0, 4],
+    d: [0, 8],
+    s: [0, 1],
+    r: [0, 4],
+    cut: [20, 12000],
+    res: [0, 1],
+    fa: [0, 6],
+    fd: [0, 8],
+    key: [0, 1],
+    vib: [0, 0.02],
+    vibHz: [0, 12],
+    vibDelay: [0, 4],
+    amp: [0, 0.5],
+    rv: [0, 1],
+    dl: [0, 1],
+    duck: [0, 1],
+  },
+  fm: {
+    ratio: [0.25, 16],
+    i0: [0, 4],
+    i1: [0, 4],
+    id: [0, 8],
+    tine: [0, 1],
+    tineRatio: [1, 32],
+    tineD: [0, 2],
+    a: [0, 4],
+    d: [0, 8],
+    s: [0, 1],
+    r: [0, 4],
+    lp: [200, 20000],
+    vib: [0, 0.02],
+    vibHz: [0, 12],
+    amp: [0, 0.5],
+    rv: [0, 1],
+    dl: [0, 1],
+    duck: [0, 1],
+  },
+  kick: {
+    f0: [30, 400],
+    f1: [20, 200],
+    pd: [0, 0.5],
+    dec: [0.01, 2],
+    click: [0, 1],
+    drive: [0.5, 4],
+    amp: [0, 1],
+  },
+  noise: {
+    mode: [0, 2, true],
+    cut: [20, 20000],
+    q: [0.1, 4],
+    a: [0, 1],
+    d: [0, 2],
+    r: [0, 2],
+    tone: [0, 1],
+    toneHz: [20, 2000],
+    toneEnd: [0, 2000],
+    toneD: [0, 2],
+    bursts: [1, 8, true],
+    gap: [0.001, 0.05],
+    amp: [0, 1],
+    rv: [0, 1],
+    dl: [0, 1],
+  },
+};
+/** Which kinds each instrument of a style may be. */
+const PATCH_SLOTS = {
+  pad: ["synth"],
+  arp: ["synth"],
+  bass: ["synth"],
+  keys: ["synth", "fm"],
+  lead: ["synth"],
+  bell: ["fm"],
+  kick: ["kick"],
+  snare: ["noise"],
+  hat: ["noise"],
+  open: ["noise"],
+  perc: ["noise"],
+  crash: ["noise"],
+};
+/** Every key of a style, in the order `normalizeStyle` writes them. */
+const STYLE_KEYS = [
+  "tonics",
+  "modes",
+  "scale",
+  "tempo",
+  "swing",
+  "human",
+  "progs",
+  "alts",
+  "maxDensity",
+  "parts",
+  "openParts",
+  "crackle",
+  "pad",
+  "padSteps",
+  "padLo",
+  "arp",
+  "arpSteps",
+  "arpLo",
+  "bass",
+  "bassPat",
+  "keys",
+  "keysPat",
+  "keysSteps",
+  "keysLo",
+  "lead",
+  "leadLo",
+  "bell",
+  "kick",
+  "kickPat",
+  "snare",
+  "snarePat",
+  "hat",
+  "open",
+  "hatPats",
+  "openPat",
+  "perc",
+  "percPat",
+  "crash",
+  "room",
+  "damp",
+  "wet",
+  "delayBeats",
+  "fb",
+  "duck",
+  "duckS",
+  "tone",
+  "comp",
+];
+/** The fastest and slowest tempo a style may ask for. */
+export const STYLE_TEMPO = [60, 180];
+/** Where a pattern's hits may sit: a 32-step bar (eighths of a beat). */
+const HIT_GRID = 0.125;
+const MAX_HITS = 32;
+
+/**
+ * A checker that collects problems, each naming where it is and never the
+ * value found there, up to `max`.
+ */
+function makeChecker(max) {
+  const errors = [];
+  let more = 0;
+  const c = {
+    errors,
+    bad(path, message) {
+      if (errors.length < max) errors.push(path + ": " + message);
+      else more += 1;
+    },
+    more() {
+      return more;
+    },
+    keysOk(obj, allowed, path, optional) {
+      const keys = Object.keys(obj);
+      for (let i = 0; i < keys.length; i += 1)
+        if (allowed.indexOf(keys[i]) < 0)
+          c.bad(
+            path,
+            "has a key that is not part of the " +
+              (path.slice(0, 5) === "style" ? "style" : "score") +
+              " format",
+          );
+      for (let i = 0; i < allowed.length; i += 1)
+        if (
+          !Object.prototype.hasOwnProperty.call(obj, allowed[i]) &&
+          (!optional || optional.indexOf(allowed[i]) < 0)
+        )
+          c.bad(path, "is missing " + allowed[i]);
+    },
+    numberIn(v, lo, hi, path, whole) {
+      if (
+        typeof v !== "number" ||
+        !Number.isFinite(v) ||
+        v < lo ||
+        v > hi ||
+        (whole && !Number.isInteger(v))
+      ) {
+        c.bad(
+          path,
+          "must be " +
+            (whole ? "a whole number" : "a number") +
+            " from " +
+            lo +
+            " to " +
+            hi,
+        );
+        return false;
+      }
+      return true;
+    },
+    oneOf(v, list, path) {
+      if (typeof v !== "string" || list.indexOf(v) < 0) {
+        c.bad(path, "must be one of " + list.join(", "));
+        return false;
+      }
+      return true;
+    },
+    listOf(v, lo, hi, path, what) {
+      if (!Array.isArray(v) || v.length < lo || v.length > hi) {
+        c.bad(
+          path,
+          "must list " + (lo === hi ? lo : lo + " to " + hi) + " " + what,
+        );
+        return false;
+      }
+      return true;
+    },
+  };
+  return c;
+}
+
+function onStep(v, step) {
+  return (
+    typeof v === "number" && Math.abs(v / step - Math.round(v / step)) < 1e-9
+  );
+}
+
+/** A list of distinct names from `list`. */
+function checkNames(c, v, list, lo, hi, path) {
+  if (!c.listOf(v, lo, hi, path, "names")) return;
+  for (let i = 0; i < v.length; i += 1) {
+    c.oneOf(v[i], list, path + "[" + i + "]");
+    if (v.indexOf(v[i]) !== i) c.bad(path, "lists a name twice");
+  }
+}
+
+/** A list of whole numbers in [lo, hi]. */
+function checkSteps(c, v, count, lo, hi, path) {
+  if (!c.listOf(v, count[0], count[1], path, "whole numbers")) return;
+  for (let i = 0; i < v.length; i += 1)
+    c.numberIn(v[i], lo, hi, path + "[" + i + "]", true);
+}
+
+/**
+ * A pattern: up to `most` hits, each [position, ...rest]: the position in
+ * beats on the 32-step grid, from 0 to below `span`, then one number per
+ * `rest` entry, [lowest, highest, whole, also allowed].
+ */
+function checkHits(c, v, most, span, rest, path) {
+  if (!c.listOf(v, 0, most, path, "hits")) return;
+  for (let i = 0; i < v.length; i += 1) {
+    const h = v[i];
+    const hp = path + "[" + i + "]";
+    if (!Array.isArray(h) || h.length !== rest.length + 1) {
+      c.bad(hp, "must be a list of " + (rest.length + 1) + " numbers");
+      continue;
+    }
+    if (c.numberIn(h[0], 0, span - HIT_GRID, hp + "[0]", false))
+      if (!onStep(h[0], HIT_GRID))
+        c.bad(hp + "[0]", "must sit on the grid (eighths of a beat)");
+    for (let j = 0; j < rest.length; j += 1) {
+      const spec = rest[j];
+      if (spec[3] !== undefined && h[j + 1] === spec[3]) continue;
+      c.numberIn(h[j + 1], spec[0], spec[1], hp + "[" + (j + 1) + "]", spec[2]);
+    }
+  }
+}
+
+/** One instrument: a kind from the slot's list and that kind's fields. */
+function checkPatch(c, p, slot, path) {
+  if (!isPlainObject(p)) {
+    c.bad(path, "must be an object");
+    return;
+  }
+  if (!c.oneOf(p.type, PATCH_SLOTS[slot], path + ".type")) return;
+  const fields = PATCH_FIELDS[p.type];
+  const keys = Object.keys(p);
+  for (let i = 0; i < keys.length; i += 1) {
+    const k = keys[i];
+    if (k === "type" || (k === "osc" && p.type === "synth")) continue;
+    if (!Object.prototype.hasOwnProperty.call(fields, k)) {
+      c.bad(path, "has a key that is not part of the style format");
+      continue;
+    }
+    const f = fields[k];
+    c.numberIn(p[k], f[0], f[1], path + "." + k, f[2] === true);
+  }
+  if (p.type !== "synth") return;
+  if (!c.listOf(p.osc, 1, 4, path + ".osc", "oscillators")) return;
+  for (let i = 0; i < p.osc.length; i += 1) {
+    const o = p.osc[i];
+    const op = path + ".osc[" + i + "]";
+    if (!Array.isArray(o) || o.length !== 4) {
+      c.bad(op, "must be [wave index, semitones, cents, level]");
+      continue;
+    }
+    c.numberIn(o[0], 0, WAVES.length - 1, op + "[0]", true);
+    c.numberIn(o[1], -36, 36, op + "[1]", false);
+    c.numberIn(o[2], -100, 100, op + "[2]", false);
+    c.numberIn(o[3], 0, 1, op + "[3]", false);
+  }
+}
+
+/** Checks a style into checker `c`, every problem under `path`. */
+function checkStyle(c, style, path) {
+  if (!isPlainObject(style)) {
+    c.bad(path, "must be an object");
+    return;
+  }
+  let size = 0;
+  try {
+    size = JSON.stringify(style).length;
+  } catch {
+    c.bad(path, "must be plain JSON");
+    return;
+  }
+  if (size > MAX_SCORE_BYTES) {
+    c.bad(path, "is larger than 64 KB");
+    return;
+  }
+  const keys = Object.keys(style);
+  for (let i = 0; i < keys.length; i += 1)
+    if (STYLE_KEYS.indexOf(keys[i]) < 0)
+      c.bad(path, "has a key that is not part of the style format");
+  for (let i = 0; i < STYLE_KEYS.length; i += 1) {
+    const k = STYLE_KEYS[i];
+    if (k !== "modes" && k !== "scale" && !(k in style))
+      c.bad(path, "is missing " + k);
+  }
+  const p = (k) => path + "." + k;
+  const has = (k) => Object.prototype.hasOwnProperty.call(style, k);
+
+  // Harmony.
+  checkNames(c, style.tonics, KEYS, 1, KEYS.length, p("tonics"));
+  if (has("modes") === has("scale"))
+    c.bad(path, "needs modes or a scale, not both");
+  if (has("modes"))
+    checkNames(c, style.modes, MODES, 1, MODES.length, p("modes"));
+  if (has("scale") && c.listOf(style.scale, 5, 8, p("scale"), "semitones")) {
+    for (let i = 0; i < style.scale.length; i += 1)
+      c.numberIn(style.scale[i], 0, 11, p("scale") + "[" + i + "]", true);
+    if (style.scale[0] !== 0) c.bad(p("scale"), "must start at 0");
+    for (let i = 1; i < style.scale.length; i += 1)
+      if (!(style.scale[i] > style.scale[i - 1]))
+        c.bad(p("scale"), "must rise from step to step");
+  }
+  for (const k of ["progs", "alts"])
+    if (c.listOf(style[k], 1, 8, p(k), "progressions"))
+      for (let i = 0; i < style[k].length; i += 1)
+        checkSteps(c, style[k][i], [2, 8], 1, 7, p(k) + "[" + i + "]");
+
+  // Time.
+  if (c.listOf(style.tempo, 2, 2, p("tempo"), "numbers (slowest, fastest)")) {
+    const a = c.numberIn(
+      style.tempo[0],
+      STYLE_TEMPO[0],
+      STYLE_TEMPO[1],
+      p("tempo") + "[0]",
+      true,
+    );
+    const b = c.numberIn(
+      style.tempo[1],
+      STYLE_TEMPO[0],
+      STYLE_TEMPO[1],
+      p("tempo") + "[1]",
+      true,
+    );
+    if (a && b && style.tempo[0] > style.tempo[1])
+      c.bad(p("tempo"), "must be [slowest, fastest]");
+  }
+  c.numberIn(style.swing, 0, 0.5, p("swing"), false);
+  c.numberIn(style.human, 0, 0.02, p("human"), false);
+
+  // Arrangement.
+  if (!isPlainObject(style.parts)) c.bad(p("parts"), "must be an object");
+  else {
+    c.keysOk(style.parts, PARTS, p("parts"));
+    for (let i = 0; i < PARTS.length; i += 1)
+      if (PARTS[i] in style.parts)
+        checkNames(
+          c,
+          style.parts[PARTS[i]],
+          LAYERS,
+          0,
+          LAYERS.length,
+          p("parts") + "." + PARTS[i],
+        );
+  }
+  checkNames(c, style.openParts, PARTS, 0, PARTS.length, p("openParts"));
+  c.numberIn(style.maxDensity, 1, 3, p("maxDensity"), true);
+  if (typeof style.crackle !== "boolean")
+    c.bad(p("crackle"), "must be true or false");
+
+  // Instruments.
+  const slots = Object.keys(PATCH_SLOTS);
+  for (let i = 0; i < slots.length; i += 1)
+    if (slots[i] in style)
+      checkPatch(c, style[slots[i]], slots[i], p(slots[i]));
+
+  // Patterns and voicings.
+  checkSteps(c, style.padSteps, [1, 6], 0, 14, p("padSteps"));
+  checkSteps(c, style.keysSteps, [1, 6], 0, 14, p("keysSteps"));
+  checkSteps(c, style.arpSteps, [1, 16], 0, 14, p("arpSteps"));
+  for (const k of ["padLo", "arpLo", "keysLo", "leadLo"])
+    c.numberIn(style[k], 36, 84, p(k), true);
+  const vel = [0, 1];
+  const len = [BAR_STEP, 4];
+  checkHits(
+    c,
+    style.bassPat,
+    MAX_HITS,
+    4,
+    [len, [-7, 14, true, 99], vel],
+    p("bassPat"),
+  );
+  checkHits(c, style.keysPat, MAX_HITS, 4, [len, vel], p("keysPat"));
+  if (c.listOf(style.kickPat, 1, 2, p("kickPat"), "patterns"))
+    for (let i = 0; i < style.kickPat.length; i += 1)
+      checkHits(
+        c,
+        style.kickPat[i],
+        MAX_HITS,
+        4,
+        [vel],
+        p("kickPat") + "[" + i + "]",
+      );
+  if (c.listOf(style.hatPats, 1, 3, p("hatPats"), "patterns"))
+    for (let i = 0; i < style.hatPats.length; i += 1)
+      checkHits(c, style.hatPats[i], 8, 1, [vel], p("hatPats") + "[" + i + "]");
+  for (const k of ["snarePat", "openPat", "percPat"])
+    checkHits(c, style[k], MAX_HITS, 4, [vel], p(k));
+
+  // Room.
+  c.numberIn(style.room, 0, 0.95, p("room"), false);
+  c.numberIn(style.damp, 0, 1, p("damp"), false);
+  c.numberIn(style.wet, 0, 2, p("wet"), false);
+  c.numberIn(style.delayBeats, 0.125, 2, p("delayBeats"), false);
+  c.numberIn(style.fb, 0, 0.9, p("fb"), false);
+  c.numberIn(style.duck, 0, 1, p("duck"), false);
+  c.numberIn(style.duckS, 0.01, 1, p("duckS"), false);
+  c.numberIn(style.tone, 0, 16000, p("tone"), false);
+  c.numberIn(style.comp, 0.05, 1, p("comp"), false);
+}
+
+/**
+ * Checks a style: every problem, each naming the field (`style.pad.cut`),
+ * never the value found there. Returns { ok, errors }.
+ */
+export function validateStyle(style) {
+  const c = makeChecker(200);
+  checkStyle(c, style, "style");
+  if (c.more()) c.errors.push("style: and " + c.more() + " more problems");
+  return { ok: c.errors.length === 0, errors: c.errors };
+}
+
+function makePatch(p) {
+  if (p.type === "fm") return fm(p);
+  if (p.type === "kick") return kickPatch(p);
+  if (p.type === "noise") return noisePatch(p);
+  return synth(p);
+}
+
+/** A valid style written out in full: every field, in a fixed order, defaults filled in. */
+export function normalizeStyle(style) {
+  const out = {};
+  for (let i = 0; i < STYLE_KEYS.length; i += 1) {
+    const k = STYLE_KEYS[i];
+    if (!Object.prototype.hasOwnProperty.call(style, k)) continue;
+    const v = style[k];
+    if (PATCH_SLOTS[k] !== undefined) {
+      const full = makePatch(v);
+      const p = { type: v.type };
+      if (v.type === "synth") p.osc = JSON.parse(JSON.stringify(v.osc));
+      const fields = Object.keys(PATCH_FIELDS[v.type]);
+      for (let j = 0; j < fields.length; j += 1) p[fields[j]] = full[fields[j]];
+      out[k] = p;
+    } else if (k === "parts") {
+      out.parts = {};
+      for (let j = 0; j < PARTS.length; j += 1)
+        out.parts[PARTS[j]] = v[PARTS[j]].slice();
+    } else out[k] = JSON.parse(JSON.stringify(v));
+  }
+  return out;
+}
+
+/** A built-in mood as a style, in full: a starting point for one's own. */
+export function builtinStyle(mood) {
+  if (MOODS.indexOf(mood) < 0)
+    throw new Error("mood must be one of " + MOODS.join(", "));
+  return normalizeStyle(STYLES[mood]);
+}
+
+/** The style's instruments made ready to play. */
+function compileStyle(style) {
+  const pal = {};
+  const keys = Object.keys(style);
+  for (let i = 0; i < keys.length; i += 1) pal[keys[i]] = style[keys[i]];
+  const slots = Object.keys(PATCH_SLOTS);
+  for (let i = 0; i < slots.length; i += 1)
+    pal[slots[i]] = makePatch(style[slots[i]]);
+  return pal;
+}
+
+const BUILTIN_TEXT = {};
+
+/**
+ * The index of the built-in mood a style is exactly (so a printed mood
+ * played back as a style sounds the same, seed for seed), or -1.
+ */
+function styleMood(style) {
+  const text = JSON.stringify(normalizeStyle(style));
+  for (let i = 0; i < MOODS.length; i += 1) {
+    const m = MOODS[i];
+    if (BUILTIN_TEXT[m] === undefined)
+      BUILTIN_TEXT[m] = JSON.stringify(normalizeStyle(STYLES[m]));
+    if (BUILTIN_TEXT[m] === text) return i;
+  }
+  return -1;
+}
+
+/** Which built-in a score plays as (its mood, or the mood its style is), or -1. */
+function moodIndex(score) {
+  return score.style ? styleMood(score.style) : MOODS.indexOf(score.mood);
+}
+
+/** The instruments, grooves and room a score plays with. */
+function paletteOf(score) {
+  return compileStyle(score.style ? score.style : STYLES[score.mood]);
+}
 
 /** How hard each part plays: velocity and filter openness. */
 const PART_LEVEL = {
@@ -1353,9 +1978,12 @@ export function barMs(bpm) {
 /**
  * Whole bars per hold at `bpm`: each hold rounded to the nearest bar, never
  * under `floorMs` (or one bar), and the total never over `capMs` (bars come
- * off the holds that were rounded up the most). Holds that add up to the cap
+ * off the holds that were rounded up the most). Above 120 bpm a bar is under
+ * 2 s, so the floor can take more than one bar. Holds that add up to the cap
  * come within one bar of it: bars left over go to the holds that lost the
- * most to rounding. When even one bar a slide is over the cap, every slide
+ * most to rounding. When the floor's whole bars do not all fit in the cap,
+ * the floor is met in whole beats instead; when even that does not fit, the
+ * least is one bar. When even one bar a slide is over the cap, every slide
  * gets the same share in sixteenths of a bar.
  */
 export function snapBars(durations, bpm, capMs, floorMs) {
@@ -1367,15 +1995,18 @@ export function snapBars(durations, bpm, capMs, floorMs) {
     return durations.map(() => share);
   }
   let least = Math.max(1, Math.ceil((floorMs || 0) / bar - 1e-9));
-  if (n * least * bar > cap) least = 1;
+  if (n * least * bar > cap) {
+    const beats = Math.ceil(((floorMs || 0) / bar) * 4 - 1e-9) / 4;
+    least = n * beats * bar <= cap ? Math.max(1, beats) : 1;
+  }
   const bars = durations.map((d) => Math.max(least, Math.round(d / bar)));
   let total = 0;
   for (let i = 0; i < n; i += 1) total += bars[i];
-  while (total * bar > cap) {
+  while (total * bar > cap + 1e-9) {
     let best = -1;
     let bestOver = -Infinity;
     for (let i = 0; i < n; i += 1) {
-      if (bars[i] <= least) continue;
+      if (bars[i] <= least + 1e-9) continue;
       const over = bars[i] - durations[i] / bar;
       if (over > bestOver + 1e-9) {
         bestOver = over;
@@ -1383,8 +2014,10 @@ export function snapBars(durations, bpm, capMs, floorMs) {
       }
     }
     if (best < 0) break;
-    bars[best] -= 1;
-    total -= 1;
+    // A whole bar comes off, or what is left above the floor.
+    const off = Math.min(1, bars[best] - least);
+    bars[best] -= off;
+    total -= off;
   }
   // Holds that were scaled to fill the cap still fill it: rounding down
   // leaves bars over, and each goes to the hold that lost the most.
@@ -1404,6 +2037,16 @@ export function snapBars(durations, bpm, capMs, floorMs) {
       bars[best] += 1;
       total += 1;
     }
+  // A hold met in beats rather than whole bars hands its part bar to the last
+  // slide when that leaves the last one its floor: every slide change then
+  // stays on a bar line, and only the track's end falls between bar lines.
+  for (let i = 0; i < n - 1; i += 1) {
+    const give = Math.ceil(bars[i] - 1e-9) - bars[i];
+    if (give > 1e-9 && bars[n - 1] - give >= least - 1e-9) {
+      bars[i] += give;
+      bars[n - 1] -= give;
+    }
+  }
   return bars;
 }
 
@@ -1558,18 +2201,29 @@ export function composeScore(structure, options) {
   const opt = options || {};
   const problem = structureProblem(structure);
   if (problem) throw new Error(problem);
-  // The take: the caller picks the mood and seed (a Wrapped draws its own at
-  // random); the engine never guesses one, so it stays a pure function.
+  // The take: the caller picks the mood or style, and the seed (a Wrapped
+  // draws its own at random); the engine never guesses one, so it stays a
+  // pure function.
   const mood = opt.mood;
-  if (MOODS.indexOf(mood) < 0)
+  const given = opt.style;
+  let style = null;
+  if (given !== undefined && given !== null) {
+    if (mood !== undefined) throw new Error("give a mood or a style, not both");
+    const check = validateStyle(given);
+    if (!check.ok)
+      throw new Error("invalid style: " + check.errors.slice(0, 6).join("; "));
+    style = normalizeStyle(given);
+  } else if (MOODS.indexOf(mood) < 0)
     throw new Error("mood must be one of " + MOODS.join(", "));
   const seed = opt.seed;
   if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295)
     throw new Error("seed must be a whole number from 0 to 4294967295");
-  const pal = PALETTES[mood];
-  const r = createRng(mixSeed(seed, MOODS.indexOf(mood) + 1));
+  const pal = compileStyle(style ?? STYLES[mood]);
+  // A style that is exactly a built-in mood plays as that mood, seed for seed.
+  const salt = (style ? styleMood(style) : MOODS.indexOf(mood)) + 1;
+  const r = createRng(mixSeed(seed, salt));
   const key = pick(r, pal.tonics);
-  const mode = pick(r, pal.modes);
+  const mode = pal.modes ? pick(r, pal.modes) : "scale";
   const bpm = pal.tempo[0] + rngInt(r, pal.tempo[1] - pal.tempo[0] + 1);
   const motif = composeMotif(r);
   const main = pick(r, pal.progs);
@@ -1583,7 +2237,7 @@ export function composeScore(structure, options) {
   );
   const parts = arrange(bars);
   const beatMs = 60000 / bpm;
-  const cadence = isMinorish(mode) ? 7 : 5;
+  const cadence = isMinorish(mode, pal.scale) ? 7 : 5;
   const levelInto = {
     intro: 0.3,
     build: 0.5,
@@ -1603,7 +2257,7 @@ export function composeScore(structure, options) {
     const chords = [];
     for (let b = 0; b < count; b += 1) {
       const prog = part === "breakdown" ? alt : main;
-      chords.push(prog[Math.floor(barAt + b + 1e-9) % 4]);
+      chords.push(prog[Math.floor(barAt + b + 1e-9) % prog.length]);
     }
     if (k === 0) chords[0] = 1;
     if (isLast) for (let b = 0; b < count; b += 1) chords[b] = 1;
@@ -1650,17 +2304,17 @@ export function composeScore(structure, options) {
     });
     barAt += bars[k];
   }
-  return {
-    version: SCORE_VERSION,
-    seed,
-    mood,
+  const score = { version: SCORE_VERSION, seed };
+  if (style) score.style = style;
+  else score.mood = mood;
+  return Object.assign(score, {
     key,
     mode,
     bpm,
     motif,
     master: { gainDb: 0, ceilingDb: PEAK_CEILING_DB },
     sections,
-  };
+  });
 }
 
 // -------------------------------------------------------------- validation
@@ -1675,45 +2329,13 @@ function isPlainObject(x) {
  * Returns { ok, errors }; an error names where, never the value found.
  */
 export function validateScore(score) {
-  const errors = [];
-  function bad(path, message) {
-    if (errors.length < 24) errors.push(path + ": " + message);
-  }
-  function keysOk(obj, allowed, path) {
-    const keys = Object.keys(obj);
-    for (let i = 0; i < keys.length; i += 1)
-      if (allowed.indexOf(keys[i]) < 0)
-        bad(path, "has a key that is not part of the score format");
-    for (let i = 0; i < allowed.length; i += 1)
-      if (!(allowed[i] in obj)) bad(path, "is missing " + allowed[i]);
-  }
-  function numberIn(v, lo, hi, path, whole) {
-    if (
-      typeof v !== "number" ||
-      !Number.isFinite(v) ||
-      v < lo ||
-      v > hi ||
-      (whole && !Number.isInteger(v))
-    )
-      bad(
-        path,
-        "must be " +
-          (whole ? "a whole number" : "a number") +
-          " from " +
-          lo +
-          " to " +
-          hi,
-      );
-  }
-  function oneOf(v, list, path) {
-    if (typeof v !== "string" || list.indexOf(v) < 0)
-      bad(path, "must be one of " + list.join(", "));
-  }
-  function stepOf(v, step) {
-    return (
-      typeof v === "number" && Math.abs(v / step - Math.round(v / step)) < 1e-9
-    );
-  }
+  const c = makeChecker(48);
+  const errors = c.errors;
+  const bad = c.bad;
+  const keysOk = c.keysOk;
+  const numberIn = c.numberIn;
+  const oneOf = c.oneOf;
+  const stepOf = onStep;
 
   if (!isPlainObject(score))
     return { ok: false, errors: ["score: must be an object"] };
@@ -1739,6 +2361,7 @@ export function validateScore(score) {
       "version",
       "seed",
       "mood",
+      "style",
       "key",
       "mode",
       "bpm",
@@ -1747,13 +2370,26 @@ export function validateScore(score) {
       "sections",
     ],
     "score",
+    ["mood", "style"],
   );
   if (score.version !== SCORE_VERSION)
     bad("version", "must be " + SCORE_VERSION);
   numberIn(score.seed, 0, 4294967295, "seed", true);
-  oneOf(score.mood, MOODS, "mood");
+  // The sound: a built-in mood by name, or a style of its own.
+  const hasStyle = Object.prototype.hasOwnProperty.call(score, "style");
+  if (hasStyle === Object.prototype.hasOwnProperty.call(score, "mood"))
+    bad("score", "needs a mood or a style, not both");
+  else if (hasStyle) checkStyle(c, score.style, "style");
+  else oneOf(score.mood, MOODS, "mood");
   oneOf(score.key, KEYS, "key");
-  oneOf(score.mode, MODES, "mode");
+  const ownScale =
+    hasStyle &&
+    isPlainObject(score.style) &&
+    Object.prototype.hasOwnProperty.call(score.style, "scale");
+  if (ownScale) {
+    if (score.mode !== "scale")
+      bad("mode", "must be scale: the style has its own scale");
+  } else oneOf(score.mode, MODES, "mode");
   numberIn(score.bpm, 60, 200, "bpm", false);
 
   if (
@@ -1964,8 +2600,11 @@ function addSynth(c, s, g, hz, p, amp, pan, open) {
   for (let j = 0; j < n; j += 1) {
     const o = p.osc[j];
     const f = hz * Math.pow(2, (o[1] + o[2] / 100) / 12);
-    v.inc[j] = f / c.rate;
-    v.gn[j] = o[3];
+    // An oscillator at or above half the sample rate (with its vibrato) could
+    // only alias, and its phase would outrun the table: it stays silent.
+    const audible = f * (1 + p.vib * 2) < c.rate / 2;
+    v.inc[j] = audible ? f / c.rate : 0;
+    v.gn[j] = audible ? o[3] : 0;
     v.ph[j] = rngNext(c.r);
     v.tb.push(tableFor(o[0], f * (1 + p.vib * 2), c.rate));
   }
@@ -2088,15 +2727,19 @@ function runSynth(v, B, base, a, b) {
   const t0 = v.tb[0];
   const t1 = n > 1 ? v.tb[1] : t0;
   const t2 = n > 2 ? v.tb[2] : t0;
+  const t3 = n > 3 ? v.tb[3] : t0;
   const g0 = v.gn[0];
   const g1 = n > 1 ? v.gn[1] : 0;
   const g2 = n > 2 ? v.gn[2] : 0;
+  const g3 = n > 3 ? v.gn[3] : 0;
   const i0 = v.inc[0];
   const i1 = n > 1 ? v.inc[1] : 0;
   const i2 = n > 2 ? v.inc[2] : 0;
+  const i3 = n > 3 ? v.inc[3] : 0;
   let p0 = ph[0];
   let p1 = n > 1 ? ph[1] : 0;
   let p2 = n > 2 ? ph[2] : 0;
+  let p3 = n > 3 ? ph[3] : 0;
   let e = v.e;
   let st = v.st;
   let low = v.low;
@@ -2173,6 +2816,13 @@ function runSynth(v, B, base, a, b) {
         qp = p2 * TN;
         k = qp | 0;
         x += g2 * (t2[k] + (t2[k + 1] - t2[k]) * (qp - k));
+        if (n > 3) {
+          p3 += i3 * mul;
+          if (p3 >= 1) p3 -= 1;
+          qp = p3 * TN;
+          k = qp | 0;
+          x += g3 * (t3[k] + (t3[k + 1] - t3[k]) * (qp - k));
+        }
       }
     }
     low += f * band;
@@ -2188,6 +2838,7 @@ function runSynth(v, B, base, a, b) {
   ph[0] = p0;
   if (n > 1) ph[1] = p1;
   if (n > 2) ph[2] = p2;
+  if (n > 3) ph[3] = p3;
   v.e = e;
   v.st = st;
   v.low = low;
@@ -2439,7 +3090,7 @@ function runVoice(v, B, base, a, b) {
 
 /** The building context: what every layer reads to place its notes. */
 function buildContext(score, sr, tl) {
-  const pal = PALETTES[score.mood];
+  const pal = paletteOf(score);
   const endQuiet = Math.round(((tl.totalMs - ENDING_QUIET_MS) * sr) / 1000);
   const spb = (sr * 60) / score.bpm;
   const chordAt = [];
@@ -2490,7 +3141,7 @@ function buildContext(score, sr, tl) {
  * of a few variations, so two takes of a mood do not share a rhythm section.
  */
 function grooveOf(score, pal) {
-  const r = createRng(mixSeed(score.seed, 4243 + MOODS.indexOf(score.mood)));
+  const r = createRng(mixSeed(score.seed, 4243 + moodIndex(score)));
   const bassV = rngInt(r, 3);
   const kickV = rngInt(r, 2);
   const hatV = rngInt(r, 2);
@@ -2711,7 +3362,7 @@ function layerHat(c, k, info) {
       n++ % 2 ? 0.3 : -0.2,
     );
   });
-  if (sec.part === "drop" || sec.part === "build" || c.score.mood === "punchy")
+  if (pal.openParts.indexOf(sec.part) >= 0)
     eachHit(c, k, pal.openPat, (beat, lb, chord, hit) => {
       addNoise(
         c,
@@ -2795,7 +3446,9 @@ function layerLead(c, k, info) {
   const b0 = c.tl.startBeat[k];
   const beats = sec.bars * 4;
   const soft = sec.part === "breakdown";
-  const lift = sec.density >= 3 ? 7 : 0;
+  // An octave in scale steps: the lead sits one above its anchor, two in a dense drop.
+  const octave = scaleOf(c.score).length;
+  const lift = sec.density >= 3 ? octave : 0;
   for (let t = 0; t < beats - 1e-9;) {
     const beat = b0 + t;
     const phrase = Math.floor(beat / 16 + 1e-9);
@@ -2808,7 +3461,7 @@ function layerLead(c, k, info) {
       if (soft && notes[i].len < 1) continue;
       const chord = c.chord(nb);
       const root = anchor(c.score, chord - 1, pal.leadLo - 7);
-      let m = stepMidi(c.score, root + 7 + notes[i].step + lift);
+      let m = stepMidi(c.score, root + octave + notes[i].step + lift);
       while (m > 93) m -= 12;
       addSynth(
         c,
@@ -3009,6 +3662,57 @@ function partInfo(score, tl, k) {
   };
 }
 
+/**
+ * At most MAX_VOICES notes are held at once (a stolen one still fades for
+ * STEAL_S, and a loop seam overlaps two passes), so any style renders in bounded
+ * time: a note past the limit takes the place of the one that started first
+ * (a kick last), which fades out in STEAL_S. The built-in moods stay well
+ * under it. It is settled before any sample is rendered, so every slice of
+ * the track still equals the whole.
+ */
+const MAX_VOICES = 64;
+const STEAL_S = 0.02;
+
+function limitVoices(voices, rate) {
+  const active = [];
+  for (let i = 0; i < voices.length; i += 1) {
+    const v = voices[i];
+    let keep = 0;
+    for (let j = 0; j < active.length; j += 1)
+      if (active[j].end > v.s) active[keep++] = active[j];
+    active.length = keep;
+    if (active.length >= MAX_VOICES) {
+      let at = 0;
+      for (let j = 1; j < active.length; j += 1) {
+        const a = active[j];
+        const b = active[at];
+        if (
+          b.kind === 2 ? a.kind !== 2 || a.s < b.s : a.kind !== 2 && a.s < b.s
+        )
+          at = j;
+      }
+      steal(active[at], v.s, rate);
+      active.splice(at, 1);
+    }
+    active.push(v);
+  }
+}
+
+/** Ends a note early: from sample `at` (or its own release, if sooner) it fades out in STEAL_S. */
+function steal(v, at, rate) {
+  const fade = Math.ceil(STEAL_S * rate) + 1;
+  if (v.kind === 2) {
+    v.dec = Math.min(v.dec, decayFactor(STEAL_S / 6.9, rate));
+    v.end = Math.min(v.end, v.s + fade + 2);
+    return;
+  }
+  v.g = Math.min(v.g, Math.max(v.s + 1, at));
+  v.rel = Math.min(v.rel, decayFactor(STEAL_S / 6.9, rate));
+  v.relEnd = Math.min(v.relEnd, fade);
+  const bursts = v.kind === 3 ? v.bursts * v.gapN : 0;
+  v.end = Math.min(v.end, Math.min(v.g, v.s + v.decEnd) + v.relEnd + bursts);
+}
+
 /** Every note of the track, sorted by start, and the kick times that duck the mix. */
 function buildTrack(score, sr, tl) {
   const c = buildContext(score, sr, tl);
@@ -3023,6 +3727,7 @@ function buildTrack(score, sr, tl) {
   }
   c.voices.sort((a, b) => a.s - b.s);
   c.kicks.sort((a, b) => a - b);
+  limitVoices(c.voices, sr);
   return { voices: c.voices, kicks: c.kicks, pal: c.pal, spb: c.spb };
 }
 

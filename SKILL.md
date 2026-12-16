@@ -225,7 +225,7 @@ node "$W" video --html ./wrapped-dist/index.html \
 
 Recording takes a few minutes. Before you start it, tell the person the deck is ready (with its path) and that the videos are recording.
 
-It writes `wrapped-9x16.mp4` (Reels, TikTok, Shorts, Stories), `wrapped-9x16-short.mp4` (a 20 s cut), `wrapped-4x5.mp4` (X, LinkedIn and Instagram feed), `cover.png` and `caption.txt`. It audits the deck again first and refuses (exit 2) on any finding, including one only the caption would put together: fix the copy, re-render and record again. Each cut carries an original score composed for it (no licence to check); `--mood`, `--seed` or `--score` change it, `--no-music` writes silent files, and `--audio <file>` replaces it with a track the person gave you and has the right to post.
+It writes `wrapped-9x16.mp4` (Reels, TikTok, Shorts, Stories), `wrapped-9x16-short.mp4` (a 20 s cut), `wrapped-4x5.mp4` (X, LinkedIn and Instagram feed), `cover.png` and `caption.txt`. It audits the deck again first and refuses (exit 2) on any finding, including one only the caption would put together: fix the copy, re-render and record again. Each cut carries an original score composed for it (no licence to check); `--mood`, `--style`, `--seed` or `--score` change it, `--no-music` writes silent files, and `--audio <file>` replaces it with a track the person gave you and has the right to post.
 
 Without Chrome, Chromium or Edge, or without ffmpeg, it exits 3, writes nothing and prints what to install on this OS. Then hand over the deck anyway (step 8), quote the install command it printed, and end by asking whether you should run that command now and record the videos. The deck never waits on the videos.
 
@@ -233,9 +233,11 @@ Watch the files before handing them over. Never upload or post them unless the p
 
 ### Original music
 
-`video` already carries it. Each Wrapped gets its own music: the first `render` draws a random seed and mood and records them in the deck, re-rendering into the same `--out` keeps them, and `render --new-music` draws another take. `node "$W" music --html ./wrapped-dist/index.html --out wrapped-music.wav` writes the deck's score as a WAV to listen to before recording (no ffmpeg, no download). Read `references/music.md` to pick a mood and seed or edit the score. It reads only the slide structure and the take, never the deck's words or stats, and you cannot hear it: give the person the files to listen to. The deck itself carries the score behind a sound button (see Hand over); `--cut deck` prints that score.
+`video` already carries it. Each Wrapped gets its own music: the first `render` draws a random seed and mood and records them in the deck, re-rendering into the same `--out` keeps them, and `render --new-music` draws another take. `node "$W" music --html ./wrapped-dist/index.html --out wrapped-music.wav` writes the deck's score as a WAV to listen to before recording (no ffmpeg, no download). Read `references/music.md` to pick a mood and seed, write a style, or edit the score. It reads only the slide structure and the take, never the deck's words or stats, and you cannot hear it: give the person the files to listen to. The deck itself carries the score behind a sound button (see Hand over); `--cut deck` prints that score.
 
 **Fit it to them.** Pick the mood from the persona (`references/music.md`, "Fit it to them") and pass it to `render --mood <m>`; leave `--seed` out so the take stays new for this Wrapped.
+
+**The moods are suggestions.** Offer `bright`, `warm`, `night` and `punchy` as starting points, not as the only choices. If the person wants another sound (lo-fi jazz, chiptune, orchestral, anything), write them a style rather than saying it can't be done: start from `music --print-style <nearest mood>`, change it, render WAVs for them to listen to, adjust, then record it with `render --style <file>` (`references/music.md`, "Your own style"; examples in `references/styles/`).
 
 ## 8. Hand over
 

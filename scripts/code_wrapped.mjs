@@ -31,16 +31,20 @@ import { buildCaption, CREDIT_ADDRESS } from "./video/caption.mjs";
 import { findChrome, openDeck, toolGuidance } from "./video/chrome.mjs";
 import { encodeArgs, SIZES as VIDEO_SIZES } from "./video/ffmpeg.mjs";
 import {
+  builtinStyle,
   composeScore,
   CUT_LIMITS,
   formatScore,
+  formatStyle,
   MAX_SCORE_BYTES,
   MOODS,
   musicForStructure,
+  normalizeStyle,
   scoreHolds,
   structureFromPlan,
   structureFromSlides,
   validateScore,
+  validateStyle,
   writeWav,
 } from "./music/index.mjs";
 import { recordCut, spawnEncoder, stripPngMetadata } from "./video/record.mjs";
@@ -5723,7 +5727,10 @@ function musicBlock(scoreJson) {
 
 const deckScores = new Map();
 
-/** Whether `take` is a usable { seed, mood }: a whole seed in range and a known mood. */
+/**
+ * Whether `take` is a usable { seed, mood } or { seed, style }: a whole seed
+ * in range, and a known mood or a valid style.
+ */
 function isTake(take) {
   return (
     take !== null &&
@@ -5731,8 +5738,32 @@ function isTake(take) {
     Number.isInteger(take.seed) &&
     take.seed >= 0 &&
     take.seed <= 4294967295 &&
-    MOODS.includes(take.mood)
+    (take.style !== undefined
+      ? take.mood === undefined && validateStyle(take.style).ok
+      : MOODS.includes(take.mood))
   );
+}
+
+/**
+ * The take a score plays: { seed, mood } or { seed, style }. A score with both
+ * keeps both, so isTake refuses it.
+ */
+function takeOf(score) {
+  if (score?.style === undefined)
+    return { seed: score?.seed, mood: score?.mood };
+  const take = { seed: score.seed, style: score.style };
+  if (score.mood !== undefined) take.mood = score.mood;
+  return take;
+}
+
+/** The sound of a take, as composeScore takes it: { mood } or { style }. */
+function soundOf(take) {
+  return take.style !== undefined ? { style: take.style } : { mood: take.mood };
+}
+
+/** A take in a few words for a message: its mood, or "its own style". */
+function soundName(score) {
+  return score.style !== undefined ? "its own style" : `mood ${score.mood}`;
 }
 
 /**
@@ -5750,16 +5781,16 @@ export function drawTake({ mood, randomInt = crypto.randomInt } = {}) {
 }
 
 /**
- * The take recorded in a rendered deck's music block, { seed, mood }, or null
- * when the deck has no music or its score is unreadable.
+ * The take recorded in a rendered deck's music block, { seed, mood } or
+ * { seed, style } for a style of the person's own, or null when the deck has
+ * no music or its score is unreadable.
  */
 export function deckTake(html) {
   const block = MUSIC_BLOCK_RE.exec(String(html ?? ""));
   const json = block ? SCORE_BLOCK_RE.exec(block[1])?.[1] : null;
   if (!json) return null;
   try {
-    const score = JSON.parse(json);
-    const take = { seed: score?.seed, mood: score?.mood };
+    const take = takeOf(JSON.parse(json));
     return isTake(take) ? take : null;
   } catch {
     return null;
@@ -5768,20 +5799,20 @@ export function deckTake(html) {
 
 /**
  * The calibrated score for a deck's slides (from readSlides) in its take
- * ({ seed, mood }), every slide held for its own data-dur snapped to whole
+ * ({ seed, mood } or { seed, style }), every slide held for its own data-dur snapped to whole
  * bars, or null when the slides cannot be scored (too many, or too long in
  * all). The same score the deck plays.
  */
 export function deckMusicScore(slides, take) {
   if (!isTake(take)) return null;
   const structure = structureFromSlides(slides);
-  const key = JSON.stringify([structure, take.seed, take.mood]);
+  const key = JSON.stringify([structure, take.seed, take.mood, take.style]);
   if (!deckScores.has(key)) {
     let score = null;
     try {
       score = musicForStructure(structure, {
         seed: take.seed,
-        mood: take.mood,
+        ...soundOf(take),
         ...CUT_LIMITS.deck,
       }).score;
     } catch {
@@ -5802,7 +5833,7 @@ export function deckBarHolds(slides, take) {
   try {
     const score = composeScore(structureFromSlides(slides), {
       seed: take.seed,
-      mood: take.mood,
+      ...soundOf(take),
       ...CUT_LIMITS.deck,
     });
     return scoreHolds(score).map((ms) => Math.round(ms));
@@ -5812,15 +5843,17 @@ export function deckBarHolds(slides, take) {
 }
 
 /**
- * The take `render` gives a Wrapped: --seed and --mood when given; with
- * --new-music, a fresh draw; otherwise the take already recorded in the
- * index.html it replaces, so re-rendering a fixed caption keeps the music;
- * and for a first render, a fresh draw.
+ * The take `render` gives a Wrapped: --seed, and --mood or --style, when
+ * given; with --new-music, a fresh draw (a fresh seed, and a built-in mood
+ * unless --mood or --style says which); otherwise the take already recorded
+ * in the index.html it replaces, its own style included, so re-rendering a
+ * fixed caption keeps the music; and for a first render, a fresh draw.
  */
 function renderTake(options, outHtml, deps) {
-  const { mood, seed } = musicOptions({
+  const { mood, seed, style } = musicOptions({
     mood: options.mood,
     seed: options.seed,
+    style: options.style,
   });
   const fresh = options["new-music"] === true;
   if (fresh && seed !== undefined)
@@ -5831,17 +5864,27 @@ function renderTake(options, outHtml, deps) {
     fresh || !fs.existsSync(outHtml)
       ? null
       : deckTake(fs.readFileSync(outHtml, "utf8"));
+  return pickTake({ mood, seed, style }, before, deps);
+}
+
+/**
+ * The take from what was asked ({ mood, seed, style }, each optional) over
+ * the one recorded (or null): an asked mood or style replaces the recorded
+ * sound and keeps its seed; with nothing recorded, a fresh draw fills in
+ * what was not asked, among the built-in moods.
+ */
+function pickTake(asked, recorded, deps = {}) {
   const drawn =
-    seed === undefined && !before
-      ? drawTake({ mood, randomInt: deps.randomInt })
+    asked.seed === undefined && !recorded
+      ? drawTake({ mood: asked.mood, randomInt: deps.randomInt })
       : null;
+  const seed = asked.seed ?? recorded?.seed ?? drawn.seed;
+  if (asked.style !== undefined) return { seed, style: asked.style };
+  if (asked.mood !== undefined) return { seed, mood: asked.mood };
+  if (recorded) return { ...soundOf(recorded), seed };
   return {
-    seed: seed ?? before?.seed ?? drawn.seed,
-    mood:
-      mood ??
-      before?.mood ??
-      drawn?.mood ??
-      drawTake({ randomInt: deps.randomInt }).mood,
+    seed,
+    mood: drawn?.mood ?? drawTake({ randomInt: deps.randomInt }).mood,
   };
 }
 
@@ -6035,7 +6078,8 @@ export function render(options = {}, deps = {}) {
     music: score
       ? {
           seed: score.seed,
-          mood: score.mood,
+          mood: score.mood ?? null,
+          style: score.style !== undefined,
           key: score.key,
           mode: score.mode,
           bpm: score.bpm,
@@ -6263,14 +6307,19 @@ function auditMusic(text, doc, findings) {
     );
     return;
   }
-  const take = { seed: embedded?.seed, mood: embedded?.mood };
+  const take = takeOf(embedded);
   if (!isTake(take)) {
+    const badSeed =
+      !Number.isInteger(take.seed) || take.seed < 0 || take.seed > 4294967295;
+    // An embedded style is checked before anything is composed from it.
+    const styleErrors =
+      take.style !== undefined ? validateStyle(take.style).errors : [];
     fail(
-      "the embedded score's seed must be a whole number from 0 to 4294967295 and its mood one of " +
-        `${MOODS.join(", ")}: render the deck again`,
-      !Number.isInteger(take.seed) || take.seed < 0 || take.seed > 4294967295
-        ? "seed"
-        : "mood",
+      badSeed || take.style === undefined
+        ? "the embedded score's seed must be a whole number from 0 to 4294967295 and its mood one of " +
+            `${MOODS.join(", ")}: render the deck again`
+        : `the embedded score's style is not valid (${styleErrors.slice(0, 3).join("; ") || "it has a mood as well"}): render the deck again with a valid --style`,
+      badSeed ? "seed" : take.style !== undefined ? "style" : "mood",
     );
     return;
   }
@@ -6285,6 +6334,7 @@ function auditMusic(text, doc, findings) {
       "version",
       "seed",
       "mood",
+      "style",
       "key",
       "mode",
       "bpm",
@@ -7221,12 +7271,70 @@ export function publishOutputs(
 }
 
 /**
- * The `--mood`, `--seed` and `--score` options of `music` and `video`, checked:
- * { mood, seed, score }, each undefined when not given.
+ * Reads a small JSON file given to `flag`: a regular file of at most 64 KB,
+ * read no further than that, so a pipe or a device cannot stall it.
+ */
+function readSmallJson(flag, file, holds) {
+  if (!fs.existsSync(file))
+    throw new WrappedError(`${flag} ${file} does not exist`);
+  const notFile = () => new WrappedError(`${flag} ${file} is not a file`);
+  const tooLarge = () =>
+    new WrappedError(`${flag} ${file} is larger than 64 KB; ${holds}`);
+  if (!fs.statSync(file).isFile()) throw notFile();
+  const fd = fs.openSync(file, "r");
+  let text;
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw notFile();
+    if (fs.fstatSync(fd).size > MAX_SCORE_BYTES) throw tooLarge();
+    const buffer = Buffer.alloc(MAX_SCORE_BYTES + 1);
+    let length = 0;
+    for (;;) {
+      const got = fs.readSync(fd, buffer, length, buffer.length - length, null);
+      if (got === 0) break;
+      length += got;
+      if (length > MAX_SCORE_BYTES) throw tooLarge();
+    }
+    text = buffer.toString("utf8", 0, length);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new WrappedError(`${flag} ${file} is not valid JSON`);
+  }
+}
+
+/**
+ * A style file for --style, read and checked: a style is numbers, true or
+ * false and names from fixed lists only. Every problem is named, by field.
+ */
+function readStyle(file) {
+  const style = readSmallJson(
+    "--style",
+    file,
+    "a style holds numbers and names from fixed lists only",
+  );
+  const check = validateStyle(style);
+  if (!check.ok)
+    throw new WrappedError(
+      `--style ${file} is not a valid style (start from \`music --print-style warm\`):\n  ${check.errors.join("\n  ")}`,
+    );
+  return normalizeStyle(style);
+}
+
+/**
+ * The `--mood`, `--style`, `--seed` and `--score` options of `music`, `video`
+ * and `render`, checked: { mood, style, seed, score }, each undefined when
+ * not given.
  */
 function musicOptions(options) {
   if (options.mood !== undefined && !MOODS.includes(options.mood))
     throw new WrappedError(`--mood takes ${MOODS.join(", ")}`);
+  if (options.style !== undefined && options.mood !== undefined)
+    throw new WrappedError(
+      "--style and --mood both set the sound: pass one (a built-in mood, or your own style file)",
+    );
   let seed;
   if (options.seed !== undefined) {
     if (
@@ -7240,50 +7348,39 @@ function musicOptions(options) {
   }
   let score;
   if (options.score !== undefined) {
-    if (options.mood !== undefined || options.seed !== undefined)
+    if (
+      options.mood !== undefined ||
+      options.seed !== undefined ||
+      options.style !== undefined
+    )
       throw new WrappedError(
-        "--score already holds the mood and seed; leave --mood and --seed out",
+        "--score already holds the sound and seed; leave --mood, --style and --seed out",
       );
     const file = String(options.score);
-    if (!fs.existsSync(file))
-      throw new WrappedError(`--score ${file} does not exist`);
-    if (fs.statSync(file).size > MAX_SCORE_BYTES)
-      throw new WrappedError(
-        `--score ${file} is larger than 64 KB; a score holds numbers and short names only`,
-      );
-    try {
-      score = JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch {
-      throw new WrappedError(`--score ${file} is not valid JSON`);
-    }
+    score = readSmallJson(
+      "--score",
+      file,
+      "a score holds numbers and short names only",
+    );
     const check = validateScore(score);
     if (!check.ok)
       throw new WrappedError(
         `--score ${file} is not a valid score:\n  ${check.errors.slice(0, 8).join("\n  ")}`,
       );
   }
-  return { mood: options.mood, seed, score };
+  const style =
+    options.style !== undefined ? readStyle(String(options.style)) : undefined;
+  return { mood: options.mood, style, seed, score };
 }
 
 /**
- * The take `music` and `video` compose in: --seed and --mood when given, else
- * the one the deck recorded, so the deck and its videos share one track; a
- * deck rendered without sound gets a fresh draw.
+ * The take `music` and `video` compose in: --seed, and --mood or --style,
+ * when given, else the one the deck recorded (its own style included), so the
+ * deck and its videos share one track; a deck rendered without sound gets a
+ * fresh draw.
  */
 function takeFor(tune, html, deps = {}) {
-  const recorded = deckTake(html);
-  const drawn =
-    tune.seed === undefined && !recorded
-      ? drawTake({ mood: tune.mood, randomInt: deps.randomInt })
-      : null;
-  return {
-    seed: tune.seed ?? recorded?.seed ?? drawn.seed,
-    mood:
-      tune.mood ??
-      recorded?.mood ??
-      drawn?.mood ??
-      drawTake({ randomInt: deps.randomInt }).mood,
-  };
+  return pickTake(tune, deckTake(html), deps);
 }
 
 /** An edited score fits a cut only with one section per slide of that cut. */
@@ -7292,6 +7389,16 @@ function checkScoreFits(score, slideCount, cut) {
     throw new WrappedError(
       `--score has ${score.sections.length} sections but the ${cut} cut has ${slideCount} slides; print a fresh score for this deck and cut with the music command (--cut ${cut} --print-score) and edit that`,
     );
+}
+
+/**
+ * A built-in mood as a style (`music --print-style <mood>`): every field
+ * written out, for an agent to start a person's own style from.
+ */
+export function printStyle(mood) {
+  if (!MOODS.includes(mood))
+    throw new WrappedError(`--print-style takes ${MOODS.join(", ")}`);
+  return builtinStyle(mood);
 }
 
 /**
@@ -7305,7 +7412,7 @@ function checkScoreFits(score, slideCount, cut) {
 export function music(options = {}, deps = {}) {
   if (!options.html || (!options.out && !options["print-score"]))
     throw new WrappedError(
-      "music needs --html <index.html> and --out <file.wav> (or --print-score)",
+      "music needs --html <index.html> and --out <file.wav> (or --print-score, or --print-style <mood>)",
     );
   const cut = String(options.cut ?? "full");
   if (cut !== "full" && cut !== "short" && cut !== "deck")
@@ -7317,7 +7424,7 @@ export function music(options = {}, deps = {}) {
   const deckHtml = fs.readFileSync(options.html, "utf8");
   const slides = readSlides(deckHtml);
   if (!slides.length) throw new WrappedError("The deck has no slides");
-  const { mood, seed } = score ? tune : takeFor(tune, deckHtml, deps);
+  const take = score ? {} : takeFor(tune, deckHtml, deps);
   // `deck` is what the interactive deck plays: every slide held for its own
   // time, nothing scaled down to fit a video.
   // The cut's holds (scaled to fit a video cut) are snapped to whole bars of
@@ -7330,8 +7437,7 @@ export function music(options = {}, deps = {}) {
   let result;
   try {
     result = musicForStructure(structure, {
-      mood,
-      seed,
+      ...take,
       score,
       ...CUT_LIMITS[cut],
     });
@@ -7386,7 +7492,7 @@ export async function video(options = {}, deps = {}) {
     throw new WrappedError(
       "--audio and --no-music contradict each other: pass one, or neither for the original score",
     );
-  const tuned = ["score", "mood", "seed"].filter(
+  const tuned = ["score", "mood", "style", "seed"].filter(
     (k) => options[k] !== undefined,
   );
   if (tuned.length && (ownAudio || noMusic))
@@ -7414,8 +7520,13 @@ export async function video(options = {}, deps = {}) {
   const slides = readSlides(html);
   if (!slides.length)
     throw new WrappedError("The deck has no slides to record");
-  // The deck's own take, unless --seed, --mood or --score says otherwise.
-  if (tune && !tune.score) Object.assign(tune, takeFor(tune, html, deps));
+  // The deck's own take, unless --seed, --mood, --style or --score says otherwise.
+  if (tune && !tune.score) {
+    const take = takeFor(tune, html, deps);
+    delete tune.mood;
+    delete tune.style;
+    Object.assign(tune, take);
+  }
 
   // 2. The caption, from the deck's own words, through the same leak rules.
   const caption = buildCaption(slides, { year: inputs.stats.year });
@@ -7555,7 +7666,8 @@ export async function video(options = {}, deps = {}) {
       const file = path.join(work, `music-${cut}.wav`);
       writeWav(file, result.left, result.right, result.sampleRate);
       scores[cut] = {
-        mood: result.score.mood,
+        mood: result.score.mood ?? null,
+        style: result.score.style !== undefined,
         key: result.score.key,
         mode: result.score.mode,
         seed: result.score.seed,
@@ -7737,14 +7849,15 @@ export const USAGE = `code_wrapped.mjs <command> [options]
   sanitize  --run-dir <dir> [--split-by-group]
   media     --run-dir <dir> [--max-per-build 3] [--approve id,id] [--gh-fixture f.json | --stats-export f.json]
   render    --stats <deck-stats.json> --out <dist> [--stories stories.json] [--name N] [--year YYYY] [--no-sound] [--no-credit]
-            [--mood m] [--seed n | --new-music]
+            [--mood m | --style style.json] [--seed n | --new-music]
   audit     --html <index.html> --stats <deck-stats.json> [--manifest m.json] [--json]
   video     --html <index.html> --stats <deck-stats.json> --out <dir> [--manifest m.json]
             [--media-manifest m.json] [--cuts full,short,feed]
-            [--audio <file> | --no-music | --mood m --seed n | --score score.json]
+            [--audio <file> | --no-music | --mood m | --style style.json] [--seed n] [--score score.json]
             [--chrome <path>] [--fps 30]
   music     --html <index.html> --out <file.wav> [--cut full|short|deck] [--mood bright|warm|night|punchy]
-            [--seed n] [--score score.json] [--print-score]
+            [--style style.json] [--seed n] [--score score.json] [--print-score]
+  music     --print-style bright|warm|night|punchy   (a built-in mood as a style file to start your own from)
 `;
 
 /** Runs one command. Resolves to the exit code: 0 ok, 1 error, 2 audit failure, 3 a tool is missing. */
@@ -7810,7 +7923,7 @@ export async function runCli(argv, io = {}, deps = {}) {
         );
         if (result.music)
           say(
-            `Music: mood ${result.music.mood}, ${result.music.key} ${result.music.mode}, ${result.music.bpm} bpm, seed ${result.music.seed}. Re-rendering into the same --out keeps it; --new-music draws another.`,
+            `Music: ${result.music.style ? "your own style" : `mood ${result.music.mood}`}, ${result.music.key} ${result.music.mode}, ${result.music.bpm} bpm, seed ${result.music.seed}. Re-rendering into the same --out keeps it; --new-music draws another.`,
           );
         return 0;
       }
@@ -7847,7 +7960,7 @@ export async function runCli(argv, io = {}, deps = {}) {
         for (const f of result.files) say(`  ${path.basename(f)}`);
         for (const [cut, m] of Object.entries(result.music ?? {}))
           say(
-            `Music, ${cut} cut: original score, ${m.mood}, ${m.key} ${m.mode}, seed ${m.seed}, ${m.lufs.toFixed(1)} LUFS before encoding. Another take: --seed <n> or --mood; none: --no-music.`,
+            `Music, ${cut} cut: original score, ${m.style ? "your own style" : m.mood}, ${m.key} ${m.mode}, seed ${m.seed}, ${m.lufs.toFixed(1)} LUFS before encoding. Another take: --seed <n>, --mood or --style; none: --no-music.`,
           );
         say(
           "These files stay on this machine. Watch and listen to each one before posting it.",
@@ -7855,6 +7968,10 @@ export async function runCli(argv, io = {}, deps = {}) {
         return 0;
       }
       case "music": {
+        if (options["print-style"] !== undefined) {
+          say(formatStyle(printStyle(String(options["print-style"]))));
+          return 0;
+        }
         const result = music(options, deps);
         if (result.warning) stderr.write(`warning: ${result.warning}\n`);
         if (options["print-score"]) say(formatScore(result.score));
@@ -7862,7 +7979,7 @@ export async function runCli(argv, io = {}, deps = {}) {
           (options["print-score"]
             ? stderr.write.bind(stderr)
             : (l) => say(l.trimEnd()))(
-            `Wrote ${result.file}: ${(result.durationMs / 1000).toFixed(1)} s, ${result.sampleRate / 1000} kHz stereo, ${result.lufs.toFixed(1)} LUFS, peak ${result.peakDb.toFixed(1)} dBFS (mood ${result.score.mood}, ${result.score.key} ${result.score.mode}, seed ${result.score.seed}).\n`,
+            `Wrote ${result.file}: ${(result.durationMs / 1000).toFixed(1)} s, ${result.sampleRate / 1000} kHz stereo, ${result.lufs.toFixed(1)} LUFS, peak ${result.peakDb.toFixed(1)} dBFS (${soundName(result.score)}, ${result.score.key} ${result.score.mode}, seed ${result.score.seed}).\n`,
           );
         return 0;
       }

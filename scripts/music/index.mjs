@@ -13,6 +13,7 @@ import {
 
 export {
   barMs,
+  builtinStyle,
   calibrateScore,
   composeScore,
   createTrackRenderer,
@@ -20,10 +21,12 @@ export {
   MAX_SCORE_BYTES,
   measureLufs,
   MOODS,
+  normalizeStyle,
   renderTrack,
   scoreTimeline,
   snapBars,
   validateScore,
+  validateStyle,
 } from "./engine.mjs";
 
 /**
@@ -76,8 +79,9 @@ export function structureFromSlides(slides) {
  * Composes (or takes `options.score`), measures and levels the music for a
  * structure, its holds snapped to whole bars within `capMs` and not under
  * `floorMs` (see CUT_LIMITS). Returns { score, left, right, sampleRate, lufs,
- * peakDb, durationMs }; the score's sections give the snapped holds. With a
- * score, `mood` and `seed` are ignored, its bars define the holds and it needs
+ * peakDb, durationMs }; the score's sections give the snapped holds. The
+ * sound is `mood` (a built-in name) or `style` (a style object, see
+ * validateStyle). With a score, `mood`, `style` and `seed` are ignored, its bars define the holds and it needs
  * one section per slide; its gain is measured again so an edited score is
  * always at -14 LUFS.
  */
@@ -93,7 +97,7 @@ export function musicForStructure(structure, options = {}) {
   const start = options.score
     ? options.score
     : composeScore(structure, {
-        mood: options.mood,
+        ...(options.style ? { style: options.style } : { mood: options.mood }),
         seed: options.seed,
         capMs: options.capMs,
         floorMs: options.floorMs,
@@ -113,7 +117,9 @@ export function musicForStructure(structure, options = {}) {
 /** A score as readable JSON: the header on a few lines, one line per section. */
 export function formatScore(score) {
   const head = { ...score, motif: "@motif", sections: "@sections" };
+  if (score.style) head.style = "@style";
   return JSON.stringify(head, null, 2)
+    .replace('"@style"', () => formatStyle(score.style).replace(/\n/g, "\n  "))
     .replace(
       '"@motif"',
       `[\n    ${score.motif.map((n) => JSON.stringify(n)).join(",\n    ")}\n  ]`,
@@ -122,4 +128,25 @@ export function formatScore(score) {
       '"@sections"',
       `[\n    ${score.sections.map((s) => JSON.stringify(s)).join(",\n    ")}\n  ]`,
     );
+}
+
+/**
+ * A style as readable JSON: one field per line, each instrument on a few
+ * lines and each pattern hit or progression on one.
+ */
+export function formatStyle(style) {
+  const inline = (v) => JSON.stringify(v);
+  const lines = Object.keys(style).map((k) => {
+    const v = style[k];
+    let text;
+    if (Array.isArray(v) && v.length && Array.isArray(v[0]))
+      text = `[\n    ${v.map(inline).join(",\n    ")}\n  ]`;
+    else if (v !== null && typeof v === "object" && !Array.isArray(v))
+      text = `{\n${Object.keys(v)
+        .map((f) => `    ${JSON.stringify(f)}: ${inline(v[f])}`)
+        .join(",\n")}\n  }`;
+    else text = inline(v);
+    return `  ${JSON.stringify(k)}: ${text}`;
+  });
+  return `{\n${lines.join(",\n")}\n}`;
 }
