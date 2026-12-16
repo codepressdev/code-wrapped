@@ -321,7 +321,50 @@ export interface DeckStats {
   tracks: DeckTrack[];
   where: { top_label: string | null; top_share_pct: number };
   builds: DeckBuild[];
+  /** How the person ships, from aggregates only; the same in every privacy mode. */
+  cadence: DeckCadence;
 }
+
+export type QuarterTrend = "rising" | "falling" | "steady" | "spiky";
+export type ReleaseRhythm = "none" | "occasional" | "regular" | "frequent";
+export type CadenceSignal =
+  | "night-owl"
+  | "early-bird"
+  | "weekend-builder"
+  | "steady"
+  | "sprinter"
+  | "launcher"
+  | "release-machine"
+  | "agent-paired"
+  | "polyglot"
+  | "deep-focus"
+  | "many-projects";
+
+/** deck-stats.json `cadence`. Ratios are null in a year of fewer than CADENCE_MIN_UNITS units. */
+export interface DeckCadence {
+  weekend_pct: number | null;
+  late_night_pct: number | null;
+  early_pct: number | null;
+  active_weeks_pct: number | null;
+  top_weeks_share_pct: number | null;
+  longest_gap_days: number | null;
+  /** null also when fewer than two quarters have a month begun. */
+  quarter_trend: QuarterTrend | null;
+  builds_per_month: number | null;
+  release_rhythm: ReleaseRhythm;
+  /** Up to 4, strongest first; empty for a tiny year. Hints, never shown as they are. */
+  signals: CadenceSignal[];
+}
+
+export const CADENCE_MIN_UNITS: number;
+export const QUARTER_TRENDS: readonly QuarterTrend[];
+export const RELEASE_RHYTHMS: readonly ReleaseRhythm[];
+export const CADENCE_SIGNALS: Readonly<
+  Record<
+    CadenceSignal,
+    (cadence: DeckCadence, extra: Record<string, number | null>) => number
+  >
+>;
 
 export interface RedactionManifest {
   schema_version: number;
@@ -413,9 +456,18 @@ export interface StoriesTheme {
   tracks?: Record<string, ThemeSpec>;
 }
 
+/** stories.json `persona`: the kind of builder the agent read the person as. Copy, audited like any slide. */
+export interface StoriesPersona {
+  /** Two to four words, e.g. "the night-owl launcher". */
+  label: string;
+  /** One sentence; numbers bound as {{path|format}}. */
+  line: string;
+}
+
 export interface Stories {
   name?: string;
   theme?: StoriesTheme;
+  persona?: StoriesPersona;
   slides: StorySlide[];
 }
 

@@ -31,6 +31,24 @@ The same slides, mood and seed always give the same samples.
 
 The full and short cuts first scale the slides' holds to fit 60 s or 20 s (each at least 2 s), then snap each hold to whole bars of the score's tempo. Holds that fill the cap still fill it to within one bar: the bars left over from rounding go to the slides that lost the most. `video` runs this same engine and plans its frames from these bar-snapped holds (`references/video.md`, Music). Use the `music` command to listen to a take, or print and edit a score, before recording. The video's own level is measured on the MP4, not this WAV.
 
+## Fit it to them
+
+The music should sound like the person the deck is about. You choose it, from the persona you read in step 4 of `SKILL.md` (which came from the sanitized `deck-stats.json` only); the engine still hears nothing but the slides and the take. These are suggestions: mix them, follow the strongest signal, or follow what the person says they like.
+
+| Persona, or its strongest signal            | Mood                          | Energy                                                  |
+| ------------------------------------------- | ----------------------------- | ------------------------------------------------------- |
+| `night-owl`                                 | `night`                       | low and wide: slow, spacious, minor                     |
+| `steady`, `deep-focus`                      | `warm`                        | relaxed and even: soft, swung, unhurried                |
+| `weekend-builder`                           | `warm`                        | relaxed; `bright` if their year was a burst of launches |
+| `sprinter`, `release-machine`               | `punchy`                      | high and driving                                        |
+| `launcher`, `early-bird`                    | `bright`                      | lifted and bouncy, major                                |
+| `agent-paired`, `polyglot`, `many-projects` | the mood of their next signal | these say what, not how fast                            |
+| no signals (a quiet year)                   | `warm`                        | gentle                                                  |
+
+1. Pick the mood, and pass it to `render` with the deck's `--out`: `render --mood night`. Leave `--seed` out: the seed stays random, so this Wrapped's take is still its own and no two people with the same persona get the same track.
+2. Tell the person which persona you read, which mood you picked and why ("mostly after dark, so a slow night mood"), and offer another take: `render --new-music --mood <m>` for a new take in the same mood, or another mood.
+3. Do not try to feed the persona, a signal or a number to the music: it composes only from the slide structure and the take.
+
 ## How to compose
 
 1. The deck already has a take. If the person wants another sound, pick a mood that fits their year: `bright` (synth-pop, major, 108-118 bpm), `warm` (lo-fi: electric piano, swing, vinyl crackle, 82-92 bpm), `night` (synthwave: minor, half-time drums, big room, 80-90 bpm), `punchy` (house: four on the floor, off-beat bass, 118-120 bpm).

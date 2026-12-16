@@ -11,7 +11,7 @@ Turn a year of commits and merged pull requests into a story the person wants to
 Everything runs on this machine. Raw data never leaves it. What the person shares are the videos and the deck.
 
 ```
-discover → collect → sanitize → media → (write stories.json) → render → audit → video
+discover → collect → sanitize → media → (read the person, write stories.json) → render → audit → video
 ```
 
 All commands live in one script with no dependencies (Node 24 or newer):
@@ -102,9 +102,32 @@ Only approve after they have looked at the crisp image and said it shows nothing
 
 If ffmpeg is missing, `media` says so and skips. The deck still renders, with product mocks drawn in the theme's colours, and still passes audit. Tell the person how to install it (`brew install ffmpeg`, `sudo apt install ffmpeg`, or `winget install ffmpeg`) if they want real screenshots.
 
-## 4. Write the stories
+## 4. Read the person
 
-Read `references/story-catalog.md` before writing. It has the 16 slide archetypes (a deck uses 8 to 12 of them, with at most 3 `build` slides), how to tell each build as a story, the visual options, and the confidentiality rewriting rules.
+Before writing a slide, work out what kind of builder this is, so the deck and its music fit them and not everyone. Read `deck-stats.json` only (never `raw_context.json`, commit messages or PR bodies for this):
+
+- **What they built:** the builds, how many and how big (`totals.shipped_builds`, `builds.<id>.pr_count`), the languages, the codebases, the share co-written with an agent.
+- **How they shipped:** the `cadence` block. Its `signals` are hints (`night-owl`, `steady`, `sprinter`, `release-machine`…), each with a threshold listed in "Fit the deck to the person" in `references/story-catalog.md`. A year of fewer than 10 units has none.
+
+Then sum them up as a **persona**: a two- to four-word label in your own words ("the night-owl launcher", "the steady weekly shipper") and one sentence. Never show a signal tag as it is. Write it into `stories.json`:
+
+```json
+"persona": {
+  "label": "the night-owl launcher",
+  "line": "You did your best work after dark: {{cadence.late_night_pct|pct}} of it landed late at night."
+}
+```
+
+The persona is copy: numbers are bound (`render` refuses a typed number, so write "late at night", not a typed hour), no confidential names, and `render` and `audit` check it against the redaction manifest like any slide. Let it drive:
+
+- **the slides:** which kinds lead, which are left out, their order and emphasis, and an optional persona reveal slide (`references/story-catalog.md`, "Fit the deck to the person");
+- **the music:** a mood that fits (`references/music.md`, "Fit it to them").
+
+Personas are suggestions you adapt, not boxes. Tell the person the persona you read and why; if they dislike it, rewrite it. They have the last word.
+
+## 5. Write the stories
+
+Read `references/story-catalog.md` before writing. It has the slide kinds to pick from (a deck uses 8 to 12 of them, with at most 3 `build` slides, shipped work first), how to fit them to the persona, how to tell each build as a story, the visual options, and the confidentiality rewriting rules.
 
 Write `stories.json` next to the edition:
 
@@ -169,7 +192,7 @@ Rules the renderer enforces:
 - `caption` is the slide's one-line command or code comment (80 characters at most, numbers bound); `null` hides it.
 - Per-slide colours are optional 6-digit hex in `bg`, `ink`, `text_ink`; the theme covers the rest.
 
-## 5. Render, look, audit
+## 6. Render, look, audit
 
 ```bash
 node "$W" render --stats ./wrapped-run/editions/all/deck-stats.json \
@@ -191,7 +214,7 @@ node "$W" audit --html ./wrapped-dist/index.html \
 
 On exit 2, fix the cause (usually your copy) and re-render. Never edit the manifest to make a finding go away.
 
-## 6. Make the videos
+## 7. Make the videos
 
 Every run ends with the videos: once `audit` passes, record the deck with the default cuts, without waiting to be asked. Read `references/video.md` first.
 
@@ -204,7 +227,7 @@ Recording takes a few minutes. Before you start it, tell the person the deck is 
 
 It writes `wrapped-9x16.mp4` (Reels, TikTok, Shorts, Stories), `wrapped-9x16-short.mp4` (a 20 s cut), `wrapped-4x5.mp4` (X, LinkedIn and Instagram feed), `cover.png` and `caption.txt`. It audits the deck again first and refuses (exit 2) on any finding, including one only the caption would put together: fix the copy, re-render and record again. Each cut carries an original score composed for it (no licence to check); `--mood`, `--seed` or `--score` change it, `--no-music` writes silent files, and `--audio <file>` replaces it with a track the person gave you and has the right to post.
 
-Without Chrome, Chromium or Edge, or without ffmpeg, it exits 3, writes nothing and prints what to install on this OS. Then hand over the deck anyway (step 7), quote the install command it printed, and end by asking whether you should run that command now and record the videos. The deck never waits on the videos.
+Without Chrome, Chromium or Edge, or without ffmpeg, it exits 3, writes nothing and prints what to install on this OS. Then hand over the deck anyway (step 8), quote the install command it printed, and end by asking whether you should run that command now and record the videos. The deck never waits on the videos.
 
 Watch the files before handing them over. Never upload or post them unless the person asks.
 
@@ -212,7 +235,9 @@ Watch the files before handing them over. Never upload or post them unless the p
 
 `video` already carries it. Each Wrapped gets its own music: the first `render` draws a random seed and mood and records them in the deck, re-rendering into the same `--out` keeps them, and `render --new-music` draws another take. `node "$W" music --html ./wrapped-dist/index.html --out wrapped-music.wav` writes the deck's score as a WAV to listen to before recording (no ffmpeg, no download). Read `references/music.md` to pick a mood and seed or edit the score. It reads only the slide structure and the take, never the deck's words or stats, and you cannot hear it: give the person the files to listen to. The deck itself carries the score behind a sound button (see Hand over); `--cut deck` prints that score.
 
-## 7. Hand over
+**Fit it to them.** Pick the mood from the persona (`references/music.md`, "Fit it to them") and pass it to `render --mood <m>`; leave `--seed` out so the take stays new for this Wrapped.
+
+## 8. Hand over
 
 Lead with the videos, in this order, each with its path:
 
@@ -222,6 +247,8 @@ Lead with the videos, in this order, each with its path:
 4. `caption.txt` (the caption, alt text and hashtags) and `cover.png` (the cover frame).
 
 Then give the path to `index.html`, say which edition it is and what privacy each group had, and tell them:
+
+- the persona you read them as, which slides it led you to lead with or leave out, and the music's mood and why it fits; offer another take (`render --new-music`, or another mood) and to rewrite the persona if it does not feel like them;
 
 - tap the right or left side (or press the arrow keys or Space) to move, hold to pause, press `k` to pause or play;
 - the round speaker button beside pause turns on the deck's original music; it is off until tapped (`render --no-sound` leaves it out);

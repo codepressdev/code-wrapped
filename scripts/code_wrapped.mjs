@@ -3128,6 +3128,23 @@ export function computeEditionStats(raw, edition) {
     });
 
   const top = tracks.find((t) => t.kind !== "belt");
+  const cadence = cadenceOf({
+    year: Y,
+    daily,
+    hours,
+    weekday,
+    cutoffDoy,
+    releaseCount: relY.length,
+    shippedBuilds: buildsY.length,
+    buildPrCounts: buildsY.map((b) => b.pr_count),
+    mergedPrs: prsY.length,
+    languages: topLangs,
+    agentSharePct:
+      unit === "prs"
+        ? pct(agentPrs.length, prsY.length)
+        : pct(agentCommits.length, commitsY.length),
+    unitsByCodebase: [...unitByRepo.values()],
+  });
   return {
     shipping_unit: unit,
     unit_label: unit === "prs" ? "pull requests" : "commits",
@@ -3225,7 +3242,178 @@ export function computeEditionStats(raw, edition) {
       top_share_pct: top?.share_pct ?? 0,
     },
     builds,
+    cadence,
   };
+}
+
+// ---------------------------------------------------------------- cadence
+
+/** Fewer units than this in the year and the cadence has no ratios and no signals. */
+export const CADENCE_MIN_UNITS = 10;
+export const QUARTER_TRENDS = ["rising", "falling", "steady", "spiky"];
+export const RELEASE_RHYTHMS = ["none", "occasional", "regular", "frequent"];
+/**
+ * The tags `cadence.signals` may hold, each with the threshold that sets it.
+ * `strength` is how far past its threshold a year is (1 = just there); the
+ * strongest four are kept. Hints for the agent, never shown as they are.
+ */
+export const CADENCE_SIGNALS = {
+  // 30% or more of the year landed 9 pm to 4 am.
+  "night-owl": (c) => c.late_night_pct / 30,
+  // 20% or more landed 5 to 9 am.
+  "early-bird": (c) => c.early_pct / 20,
+  // 35% or more landed on Saturday or Sunday.
+  "weekend-builder": (c) => c.weekend_pct / 35,
+  // Something merged in 75% or more of the weeks so far.
+  steady: (c) => c.active_weeks_pct / 75,
+  // The busiest 4 weeks hold 40% or more of the year.
+  sprinter: (c) => c.top_weeks_share_pct / 40,
+  // The 3 biggest builds hold half or more of the year's pull requests.
+  launcher: (c, x) => x.topBuildsSharePct / 50,
+  // A release every 7 days or more often.
+  "release-machine": (c, x) => (x.everyNDays ? 7 / x.everyNDays : 0),
+  // 40% or more co-written with an AI agent.
+  "agent-paired": (c, x) => x.agentSharePct / 40,
+  // 4 or more languages with at least 10% of the lines each.
+  polyglot: (c, x) => x.languagesOver10 / 4,
+  // One codebase holds 80% or more of the year.
+  "deep-focus": (c, x) => x.topCodebasePct / 80,
+  // 6 or more codebases, and none holds half the year.
+  "many-projects": (c, x) => (x.topCodebasePct < 50 ? x.codebases / 6 : 0),
+};
+const MAX_SIGNALS = 4;
+
+/** rising, falling, steady or spiky, from each begun quarter's rate per day. */
+function quarterTrend(rates) {
+  if (rates.length < 2) return null;
+  const first = rates[0];
+  const last = rates[rates.length - 1];
+  const steps = rates.slice(1).map((r, i) => [rates[i], r]);
+  if (last >= 1.5 * first && steps.every(([a, b]) => b >= 0.8 * a))
+    return "rising";
+  if (first >= 1.5 * last && steps.every(([a, b]) => b <= 1.25 * a))
+    return "falling";
+  if (Math.max(...rates) <= 1.6 * Math.min(...rates)) return "steady";
+  return "spiky";
+}
+
+function releaseRhythm(count, everyNDays) {
+  if (!count || !everyNDays) return "none";
+  if (everyNDays <= 7) return "frequent";
+  if (everyNDays <= 31) return "regular";
+  return "occasional";
+}
+
+/**
+ * How the person ships, from aggregates only (days, hours, weekdays,
+ * releases, build sizes, language shares, codebase sizes): no names, titles
+ * or labels, so it is the same in every privacy mode. The year runs from
+ * 1 January to the cutoff (or its last active day, if later); earlier years
+ * are never read. A year of fewer than CADENCE_MIN_UNITS units gives null
+ * ratios and no signals rather than tags from noise.
+ */
+function cadenceOf({
+  year,
+  daily,
+  hours,
+  weekday,
+  cutoffDoy,
+  releaseCount,
+  shippedBuilds,
+  buildPrCounts,
+  mergedPrs,
+  languages,
+  agentSharePct,
+  unitsByCodebase,
+}) {
+  const total = daily.reduce((a, b) => a + b, 0);
+  const everyNDays = releaseCount
+    ? Math.max(1, Math.round((cutoffDoy + 1) / releaseCount))
+    : null;
+  const release_rhythm = releaseRhythm(releaseCount, everyNDays);
+  if (total < CADENCE_MIN_UNITS) {
+    return {
+      weekend_pct: null,
+      late_night_pct: null,
+      early_pct: null,
+      active_weeks_pct: null,
+      top_weeks_share_pct: null,
+      longest_gap_days: null,
+      quarter_trend: null,
+      builds_per_month: null,
+      release_rhythm,
+      signals: [],
+    };
+  }
+  let lastActive = 0;
+  daily.forEach((n, d) => {
+    if (n > 0) lastActive = d;
+  });
+  const end = Math.min(daily.length - 1, Math.max(cutoffDoy, lastActive));
+  // Weeks run Monday to Sunday, as the deck's weekday chart does.
+  const jan1 = (new Date(Date.UTC(year, 0, 1)).getUTCDay() + 6) % 7;
+  const weekOf = (d) => Math.floor((d + jan1) / 7);
+  const perWeek = Array.from({ length: weekOf(end) + 1 }, () => 0);
+  for (let d = 0; d <= end; d += 1) perWeek[weekOf(d)] += daily[d];
+  const busiest = [...perWeek].sort((a, b) => b - a).slice(0, 4);
+  let gap = 0;
+  let run = 0;
+  let seen = false;
+  for (let d = 0; d <= end; d += 1) {
+    if (daily[d] > 0) {
+      if (seen) gap = Math.max(gap, run);
+      seen = true;
+      run = 0;
+    } else run += 1;
+  }
+  // Each quarter's rate per day, for the quarters with a month or more begun.
+  const rates = [];
+  for (let q = 0; q < 4; q += 1) {
+    const from = dayOfYear(year, q * 3 + 1, 1);
+    const to = q === 3 ? daily.length - 1 : dayOfYear(year, q * 3 + 4, 1) - 1;
+    const days = Math.min(to, end) - from + 1;
+    if (days < 30) continue;
+    const n = daily.slice(from, from + days).reduce((a, b) => a + b, 0);
+    rates.push(n / days);
+  }
+  const sum = (list) => list.reduce((a, b) => a + b, 0);
+  const cadence = {
+    weekend_pct: pct(weekday[5] + weekday[6], total),
+    late_night_pct: pct(sum(hours.slice(21)) + sum(hours.slice(0, 4)), total),
+    early_pct: pct(sum(hours.slice(5, 9)), total),
+    active_weeks_pct: pct(perWeek.filter((n) => n > 0).length, perWeek.length),
+    top_weeks_share_pct: pct(sum(busiest), total),
+    longest_gap_days: gap,
+    quarter_trend: quarterTrend(rates),
+    builds_per_month: round1(shippedBuilds / ((end + 1) / (daily.length / 12))),
+    release_rhythm,
+    signals: [],
+  };
+  const topCodebase = Math.max(0, ...unitsByCodebase);
+  const extra = {
+    everyNDays,
+    agentSharePct,
+    topBuildsSharePct: pct(
+      sum([...buildPrCounts].sort((a, b) => b - a).slice(0, 3)),
+      mergedPrs,
+    ),
+    languagesOver10: languages.filter(
+      (l) => l.name !== "Other" && l.share_pct >= 10,
+    ).length,
+    topCodebasePct: pct(topCodebase, sum(unitsByCodebase)),
+    codebases: unitsByCodebase.length,
+  };
+  cadence.signals = Object.entries(CADENCE_SIGNALS)
+    .map(([tag, strength], order) => ({
+      tag,
+      order,
+      strength: strength(cadence, extra),
+    }))
+    .filter((s) => s.strength >= 1)
+    .sort((a, b) => b.strength - a.strength || a.order - b.order)
+    .slice(0, MAX_SIGNALS)
+    .map((s) => s.tag);
+  return cadence;
 }
 
 /** PR and SHA references add nothing to a slide and trip the leak scan. */
@@ -3791,6 +3979,36 @@ function bindSpan(
   const off = offset ? ` data-offset="${offset}"` : "";
   const c = cls ? ` class="${cls}"` : "";
   return `<${tag}${c} data-stat="${escapeHtml(statPath)}" data-format="${format}"${off}${count}>${escapeHtml(text)}</${tag}>`;
+}
+
+/**
+ * A custom slide's visual with {{path|format}} in its text bound like copy
+ * (a persona slide's chips). A binding inside a tag is refused: it cannot be
+ * audited there.
+ */
+function bindVisualText(ctx, html, slideIndex) {
+  return html
+    .split(/(<[^>]*>)/)
+    .map((piece, k) => {
+      if (k % 2 === 1) {
+        if (piece.includes("{{"))
+          throw new WrappedError(
+            `Slide ${slideIndex + 1}: bind numbers in the visual's text, not inside a tag`,
+          );
+        return piece;
+      }
+      let out = "";
+      let last = 0;
+      for (const m of piece.matchAll(
+        /\{\{\s*([\w.-]+)\s*(?:\|\s*(\w+)\s*)?\}\}/g,
+      )) {
+        out += piece.slice(last, m.index);
+        out += bindSpan(ctx, m[1], m[2] ?? "int", { count: false });
+        last = m.index + m[0].length;
+      }
+      return out + piece.slice(last);
+    })
+    .join("");
 }
 
 /** Escapes copy and turns {{path|format}} into bound, audited numbers. */
@@ -5238,7 +5456,7 @@ function slideHtml(ctx, slide, i, total) {
       break;
     case "custom":
       if (slide.visual?.html)
-        vis = `<div class="custom">${validateVisualHtml(slide.visual.html)}</div>`;
+        vis = `<div class="custom">${bindVisualText(ctx, validateVisualHtml(slide.visual.html), i)}</div>`;
       break;
     default:
       break;
@@ -5328,6 +5546,109 @@ export function defaultStories(stats) {
   if (stats.tracks.length > 1) slides.push({ kind: "codebases" });
   slides.push({ kind: "receipt" });
   return { slides };
+}
+
+// ---------------------------------------------------------------- persona
+
+const PERSONA_FIELDS = ["label", "line"];
+const PERSONA_MAX = { label: 48, line: 200 };
+const BINDING_RE = /\{\{\s*([\w.-]+)\s*(?:\|\s*(\w+)\s*)?\}\}/g;
+
+/**
+ * stories.json `persona` as deck markup: the label and the line the agent
+ * wrote, numbers bound like any copy, in a hidden block the audit reads like
+ * every slide. Refuses a typed number, a hidden term (when the edition's
+ * redaction manifest is at hand) or a shape it does not know, naming the
+ * field. No persona, no block: older stories render as before.
+ */
+function personaHtml(ctx, persona, manifest) {
+  if (persona === undefined || persona === null) return "";
+  if (typeof persona !== "object" || Array.isArray(persona))
+    throw new WrappedError(
+      'stories.json persona must be { "label": "...", "line": "..." }',
+    );
+  for (const key of Object.keys(persona))
+    if (!PERSONA_FIELDS.includes(key))
+      throw new WrappedError(
+        `stories.json persona.${key} is not a persona field; use label and line`,
+      );
+  const scan = manifest ? createLeakScanner(manifest) : null;
+  const parts = PERSONA_FIELDS.map((field) => {
+    const text = persona[field];
+    if (typeof text !== "string" || !text.trim())
+      throw new WrappedError(
+        `stories.json persona.${field} must be a sentence of copy`,
+      );
+    if (text.length > PERSONA_MAX[field])
+      throw new WrappedError(
+        `stories.json persona.${field} is longer than ${PERSONA_MAX[field]} characters`,
+      );
+    const loose = text.replace(BINDING_RE, " ").match(LOOSE_NUMBER_RE);
+    if (loose)
+      throw new WrappedError(
+        `stories.json persona.${field} has a number that is not bound to deck-stats.json: "${loose[0]}"; write it as {{path|format}}`,
+      );
+    const html = text.replace(BINDING_RE, "\u0000$&\u0000");
+    let out = "";
+    for (const [i, piece] of html.split("\u0000").entries()) {
+      if (i % 2 === 0) out += escapeHtml(piece);
+      else {
+        const [, statPath, format = "int"] =
+          /\{\{\s*([\w.-]+)\s*(?:\|\s*(\w+)\s*)?\}\}/.exec(piece);
+        out += bindSpan(ctx, statPath, format, { count: false });
+      }
+    }
+    if (scan) {
+      const shown = decodeEntities(out.replace(/<[^>]*>/g, ""));
+      const leak = scan(shown, { where: `persona.${field}` })[0];
+      if (leak)
+        throw new WrappedError(
+          `stories.json persona.${field} shows "${leak.match}", which this edition hides`,
+        );
+    }
+    return `<p data-persona-field="${field}">${out}</p>`;
+  });
+  return `<div class="persona" data-persona hidden>${parts.join("")}</div>`;
+}
+
+/**
+ * The persona block's fields as drawn: their text and any number in them
+ * that is not inside a bound span.
+ */
+function personaFields(html) {
+  const fields = [];
+  let field = null;
+  let depth = 0;
+  let bound = 0;
+  for (const m of String(html).matchAll(new RegExp(TOKEN_RE.source, "g"))) {
+    if (m[6] !== undefined) {
+      const tag = m[6].toLowerCase();
+      const opens = !m[5] && !m[0].endsWith("/>") && !VOID_TAGS.has(tag);
+      if (m[5]) {
+        if (!field) continue;
+        if (bound) bound -= 1;
+        depth -= 1;
+        if (depth === 0) field = null;
+      } else if (field) {
+        if (!opens) continue;
+        depth += 1;
+        if (bound) bound += 1;
+        else if (/\sdata-stat\s*=/.test(m[7])) bound = 1;
+      } else if (opens) {
+        const name = /\sdata-persona-field\s*=\s*"([^"]*)"/.exec(m[7])?.[1];
+        if (name !== undefined) {
+          field = { name, text: "", loose: [] };
+          fields.push(field);
+          depth = 1;
+        }
+      }
+    } else if (m[8] !== undefined && field) {
+      const text = decodeEntities(m[8]);
+      field.text += text;
+      if (!bound) field.loose.push(...(text.match(LOOSE_NUMBER_RE) ?? []));
+    }
+  }
+  return fields;
 }
 
 function loadMedia(mediaManifestPath) {
@@ -5631,6 +5952,20 @@ export function render(options = {}, deps = {}) {
   const sections = slides
     .map((s, i) => slideHtml(ctx, s, i, slides.length))
     .join("\n");
+  const manifestPath =
+    options["redaction-manifest"] ??
+    (typeof statsPath === "string"
+      ? path.join(path.dirname(statsPath), "redaction_manifest.json")
+      : null);
+  const personaBlock = personaHtml(
+    ctx,
+    stories.persona,
+    options.manifest && typeof options.manifest === "object"
+      ? options.manifest
+      : manifestPath && fs.existsSync(manifestPath)
+        ? readJson(manifestPath)
+        : null,
+  );
   const S = {};
   for (const p of [...ctx.used].sort()) projectStat(S, stats, p);
   const template = fs.readFileSync(options.template ?? TEMPLATE_PATH, "utf8");
@@ -5643,6 +5978,7 @@ export function render(options = {}, deps = {}) {
       escapeHtml(`${title}: what got built and shipped this year.`),
     )
     .replace("<!--SLIDES-->", () => sections)
+    .replace("</main>", () => `${personaBlock}</main>`)
     .replace("/*THEME*/", () => themeRootCss(ctx.themes.default))
     .replace(
       /\/\*STATS\*\/[\s\S]*?\/\*END\*\//,
@@ -6104,6 +6440,16 @@ export function auditDeck({
       });
     }
   }
+  const persona = personaFields(text);
+  for (const f of persona)
+    for (const n of f.loose)
+      findings.push({
+        check: "parity",
+        rule: "unbound-number",
+        where: `persona.${f.name}`,
+        match: n,
+        detail: "a number in the persona that is not bound to deck-stats.json",
+      });
   for (const n of artNumbers(text))
     findings.push({
       check: "parity",
@@ -6274,6 +6620,9 @@ export function auditDeck({
         ),
       );
     }
+    // The persona, read as drawn, names its field.
+    for (const f of persona)
+      findings.push(...scan(f.text, { where: `persona.${f.name}` }));
     // The words as they are drawn: inline tags (b, span, a, tspan…) join with
     // nothing between them, so "North<b>wind</b>" is read as Northwind.
     const seen = new Set(
