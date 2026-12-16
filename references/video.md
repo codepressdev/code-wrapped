@@ -22,7 +22,7 @@ Options: `--manifest` and `--media-manifest` (default: the files next to `--stat
 
 The names never change. They never include a repo, edition or person's name, so the file name itself cannot leak anything.
 
-When a full deck runs over 60 s, every slide's hold is scaled down by the same factor, and no slide gets less than 2 s. Entrance animations still play at their natural speed; the rest of each slide moves faster so its progress bar fills.
+When a full deck runs over 60 s, every slide's hold is scaled down by the same factor, and no slide gets less than 2 s. With the original score, each scaled hold is then snapped to whole bars of the music's tempo, never past the cut's cap and never under 2 s, so every slide change lands on a bar line (see Music). Entrance animations still play at their natural speed; the rest of each slide moves faster so its progress bar fills.
 
 ## Encoding
 
@@ -38,13 +38,13 @@ The short cut and the cover hide the 16 progress bars, because they show only a 
 
 ## Music
 
-Every cut carries an **original score**, composed for it by the `music` engine (`music.md`): plain arithmetic, nothing downloaded or sampled, no licence to check. The same deck gives the same music.
+Every cut carries an **original score**, composed for it by the `music` engine (`music.md`): plain arithmetic, nothing downloaded or sampled, no licence to check. It is composed in the deck's own take (the seed and mood `render` recorded), so the deck and its videos share one track identity.
 
 - **One track per composition.** The full 9:16 file and the 4:5 file come from one recording and share one track, so their audio is identical. The short file gets its own score, composed for its six slides.
-- **On the cuts.** Each slide's hold is the number of frames it is shown divided by the frame rate, so every slide change lands on a downbeat, the opener starts with a sting, and the last slide resolves to a settled chord that rings out and ends in silence. The 1 s fade-out at the end stays.
+- **On the bar grid.** The music comes first: the cut's scaled holds are snapped to whole 4/4 bars at the score's one tempo, and the frame plan is built from those holds, so each slide's first frame is within a frame of a bar line. A cut that fills its cap still fills it to within one bar. The opener starts with a sting, fills lead into each change, and the last slide resolves to a settled chord that rings out and ends in silence. The 1 s fade-out at the end stays.
 - **Social loudness.** About -14 LUFS integrated with true peak at most -1 dBTP, measured on the finished MP4s, not on the WAV. Check with `ffmpeg -i wrapped-9x16.mp4 -af ebur128=peak=true -f null -`.
-- **What it reads.** Only the slide kinds and hold times of the HTML `video` already audited, plus whether a slide counts a number up. Never `deck-stats.json`, a manifest, text or media, so changing those changes no sound. A deck rendered before music existed gets music too.
-- **Options.** `--mood bright|warm|night|punchy` and `--seed <n>` choose another take (both apply to every composed cut). `--score <file>` uses an edited score (print one with `music --print-score`); a score fits one cut's slides, so record `--cuts short` and `--cuts full,feed` in two runs when using it, and it must last as long as that cut. `--no-music` writes the silent track. `--audio <file>` (MP3, M4A, WAV or anything ffmpeg reads) uses the person's own track and composes nothing. `--audio` with `--no-music`, and `--mood`, `--seed` or `--score` with either, are errors that write nothing.
+- **What it reads.** Only the slide kinds and hold times of the HTML `video` already audited, whether a slide counts a number up, and the take recorded in its music block. Never `deck-stats.json`, a manifest, text or media, so changing those changes no sound. A deck rendered with `--no-sound` gets music too, in a take drawn for that run. A deck rendered by an earlier release fails the audit ("render the deck again") and nothing is written.
+- **Options.** `--mood bright|warm|night|punchy` and `--seed <n>` choose another take (both apply to every composed cut). `--score <file>` uses an edited score (print one with `music --cut <cut> --print-score`): its bars and tempo set the holds, it needs one section per slide of the cut and may not run past the cut's cap, so record `--cuts short` and `--cuts full,feed` in two runs when using it. `--no-music` writes the silent track and `--audio <file>` (MP3, M4A, WAV or anything ffmpeg reads) uses the person's own track; both compose nothing and keep the scaled holds as they are. `--audio` with `--no-music`, and `--mood`, `--seed` or `--score` with either, are errors that write nothing.
 - **Where the WAVs live.** In the run's private temp folder, removed with it on success, failure and Ctrl-C. `--out` never gets a WAV; to keep one, use the `music` command.
 
 You cannot hear the result. Say which mood and seed each cut got (the command prints them), give the person the files to listen to, and offer another `--seed` or `--mood`; a rerun is the only way to change it.

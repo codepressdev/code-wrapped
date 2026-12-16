@@ -210,7 +210,7 @@ Watch the files before handing them over. Never upload or post them unless the p
 
 ### Original music
 
-`video` already carries it. `node "$W" music --html ./wrapped-dist/index.html --out wrapped-music.wav` writes the same score as a WAV to listen to before recording (no ffmpeg, no download). Read `references/music.md` to pick a mood and seed or edit the score. It reads only the slide structure, never the deck's words or stats, and you cannot hear it: give the person the files to listen to. The deck itself carries the score behind a sound button (see Hand over); `--cut deck` prints that score.
+`video` already carries it. Each Wrapped gets its own music: the first `render` draws a random seed and mood and records them in the deck, re-rendering into the same `--out` keeps them, and `render --new-music` draws another take. `node "$W" music --html ./wrapped-dist/index.html --out wrapped-music.wav` writes the deck's score as a WAV to listen to before recording (no ffmpeg, no download). Read `references/music.md` to pick a mood and seed or edit the score. It reads only the slide structure and the take, never the deck's words or stats, and you cannot hear it: give the person the files to listen to. The deck itself carries the score behind a sound button (see Hand over); `--cut deck` prints that score.
 
 ## 7. Hand over
 

@@ -1,13 +1,21 @@
 export type Mood = "bright" | "warm" | "night" | "punchy";
 export type MusicLayer =
   | "kick"
+  | "snare"
   | "hat"
+  | "perc"
   | "bass"
   | "pad"
+  | "keys"
   | "arp"
-  | "lead"
-  | "tick";
-export type AccentType = "sting" | "tick" | "riser" | "hit" | "cadence";
+  | "lead";
+export type AccentType = "sting" | "impact" | "fill" | "hit" | "cadence";
+export type ArrangementPart =
+  | "intro"
+  | "build"
+  | "drop"
+  | "breakdown"
+  | "outro";
 
 /** What music knows of a slide: never a word, a name or a number's value. */
 export interface MusicSlide {
@@ -16,27 +24,31 @@ export interface MusicSlide {
   durationMs: number;
   hasNumber?: boolean;
 }
+/** A one-off moment in a section, on a beat counted from the section's start. */
 export interface ScoreAccent {
   type: AccentType;
-  atMs: number;
-  lenMs: number;
+  beat: number;
   level: number;
 }
 export interface ScoreSection {
   role: "opener" | "body" | "closer";
-  beats: number;
-  bpm: number;
+  /** Where the section sits in the arrangement. */
+  part: ArrangementPart;
+  /** Whole 4/4 bars at the score's tempo (a multiple of 1/16 only when a cut is too short for whole bars). */
+  bars: number;
+  /** One chord degree (1-7) per bar. */
   chords: number[];
   layers: MusicLayer[];
   density: number;
   accents: ScoreAccent[];
 }
 export interface Score {
-  version: 1;
+  version: 2;
   seed: number;
   mood: Mood;
   key: string;
   mode: "major" | "minor" | "dorian" | "mixolydian" | "lydian";
+  /** The one tempo of the whole track. */
   bpm: number;
   motif: Array<{ step: number; at: number; len: number }>;
   master: { gainDb: number; ceilingDb: number };
@@ -44,6 +56,9 @@ export interface Score {
 }
 export interface Timeline {
   rate: number;
+  bpm: number;
+  beats: number;
+  startBeat: number[];
   startMs: number[];
   durMs: number[];
   starts: number[];
@@ -51,21 +66,26 @@ export interface Timeline {
   totalMs: number;
   totalSamples: number;
 }
-export interface SectionRenderer {
+export interface TrackRenderer {
+  /** The sample the renderer starts at. */
   offset: number;
+  /** How many samples are left from `offset`. */
   length: number;
   rate: number;
-  /** Every note scheduled for the section; `s` is its start sample in the section. */
+  /** Each section's first sample. */
+  starts: number[];
+  /** Every note of the track; `s` is its start sample. */
   voices: Array<{ s: number }>;
-  /** Writes the next `count` samples; returns how many were written. */
+  /** Writes the next `count` samples (fewer at the end); returns how many were written. */
   render(left: Float32Array, right: Float32Array, count: number): number;
 }
 
-export declare const SCORE_VERSION: 1;
+export declare const SCORE_VERSION: 2;
 export declare const SAMPLE_RATE: number;
 export declare const MOODS: readonly Mood[];
 export declare const KEYS: readonly string[];
 export declare const MODES: readonly string[];
+export declare const PARTS: readonly ArrangementPart[];
 export declare const LAYERS: readonly MusicLayer[];
 export declare const ROLES: readonly string[];
 export declare const ACCENT_TYPES: readonly AccentType[];
@@ -75,13 +95,28 @@ export declare const MAX_SCORE_BYTES: number;
 export declare const ENDING_QUIET_MS: number;
 export declare const MAX_SECTIONS: number;
 export declare const MAX_TRACK_MS: number;
+/** The smallest step a section's bars may take. */
+export declare const BAR_STEP: number;
 
 export declare function createRng(seed: number): { s: number };
 export declare function rngNext(r: { s: number }): number;
-export declare function structureHash(structure: MusicSlide[]): number;
+/** One 4/4 bar at `bpm`, in ms. */
+export declare function barMs(bpm: number): number;
+/** Bars per hold: each the nearest whole bars, at most `capMs` in all, at least `floorMs` each. */
+export declare function snapBars(
+  durations: number[],
+  bpm: number,
+  capMs: number,
+  floorMs: number,
+): number[];
 export declare function composeScore(
   structure: MusicSlide[],
-  options?: { mood?: Mood | null; seed?: number | null },
+  options: {
+    mood: Mood;
+    seed: number;
+    capMs?: number;
+    floorMs?: number;
+  },
 ): Score;
 export declare function validateScore(score: unknown): {
   ok: boolean;
@@ -89,16 +124,11 @@ export declare function validateScore(score: unknown): {
 };
 export declare function assertScore(score: unknown): Score;
 export declare function scoreTimeline(score: Score, rate?: number): Timeline;
-export declare function createSectionRenderer(
+export declare function createTrackRenderer(
   score: Score,
-  k: number,
   rate?: number,
-): SectionRenderer;
-export declare function renderSection(
-  score: Score,
-  k: number,
-  rate?: number,
-): { left: Float32Array; right: Float32Array; offset: number; length: number };
+  options?: { fromSample?: number },
+): TrackRenderer;
 export declare function renderTrackRaw(
   score: Score,
   rate?: number,

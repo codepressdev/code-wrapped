@@ -31,10 +31,13 @@ import { buildCaption, CREDIT_ADDRESS } from "./video/caption.mjs";
 import { findChrome, openDeck, toolGuidance } from "./video/chrome.mjs";
 import { encodeArgs, SIZES as VIDEO_SIZES } from "./video/ffmpeg.mjs";
 import {
+  composeScore,
+  CUT_LIMITS,
   formatScore,
   MAX_SCORE_BYTES,
   MOODS,
   musicForStructure,
+  scoreHolds,
   structureFromPlan,
   structureFromSlides,
   validateScore,
@@ -43,6 +46,7 @@ import {
 import { recordCut, spawnEncoder, stripPngMetadata } from "./video/record.mjs";
 import {
   COVER_AT_MS,
+  cutCapMs,
   cutPlan,
   DEFAULT_FPS,
   readSlides,
@@ -80,8 +84,10 @@ export {
   stripPngMetadata,
 } from "./video/record.mjs";
 export {
+  cutCapMs,
   cutPlan,
   framesFor,
+  framesOnGrid,
   readSlides,
   scaleDurations,
   shortCutSlides,
@@ -5383,29 +5389,145 @@ function engineForDeck() {
  */
 function musicBlock(scoreJson) {
   // The engine is built on the first tap, not when the page loads.
-  return `(() => {\nconst load = () => {\n${engineForDeck()}\nreturn Object.freeze({ createSectionRenderer });\n};\nreturn Object.freeze({ load, score: /*SCORE*/${scoreJson}/*ENDSCORE*/ });\n})()`;
+  return `(() => {\nconst load = () => {\n${engineForDeck()}\nreturn Object.freeze({ createTrackRenderer, scoreTimeline });\n};\nreturn Object.freeze({ load, score: /*SCORE*/${scoreJson}/*ENDSCORE*/ });\n})()`;
 }
 
 const deckScores = new Map();
 
+/** Whether `take` is a usable { seed, mood }: a whole seed in range and a known mood. */
+function isTake(take) {
+  return (
+    take !== null &&
+    typeof take === "object" &&
+    Number.isInteger(take.seed) &&
+    take.seed >= 0 &&
+    take.seed <= 4294967295 &&
+    MOODS.includes(take.mood)
+  );
+}
+
 /**
- * The calibrated score for a deck's slides (from readSlides), every slide held
- * for its own data-dur with nothing capped, or null when the slides cannot be
- * scored (too many, or too long in all). The same score the deck plays.
+ * A fresh take for a new Wrapped: a random seed and, unless one is given, a
+ * random mood. It is drawn here, never from the deck's content, so two
+ * Wrappeds with the same slides still get their own music; the engine itself
+ * stays free of randomness. `randomInt(min, max)` (max exclusive) defaults to
+ * node:crypto's.
  */
-export function deckMusicScore(slides) {
+export function drawTake({ mood, randomInt = crypto.randomInt } = {}) {
+  return {
+    seed: randomInt(0, 4294967296),
+    mood: mood ?? MOODS[randomInt(0, MOODS.length)],
+  };
+}
+
+/**
+ * The take recorded in a rendered deck's music block, { seed, mood }, or null
+ * when the deck has no music or its score is unreadable.
+ */
+export function deckTake(html) {
+  const block = MUSIC_BLOCK_RE.exec(String(html ?? ""));
+  const json = block ? SCORE_BLOCK_RE.exec(block[1])?.[1] : null;
+  if (!json) return null;
+  try {
+    const score = JSON.parse(json);
+    const take = { seed: score?.seed, mood: score?.mood };
+    return isTake(take) ? take : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The calibrated score for a deck's slides (from readSlides) in its take
+ * ({ seed, mood }), every slide held for its own data-dur snapped to whole
+ * bars, or null when the slides cannot be scored (too many, or too long in
+ * all). The same score the deck plays.
+ */
+export function deckMusicScore(slides, take) {
+  if (!isTake(take)) return null;
   const structure = structureFromSlides(slides);
-  const key = JSON.stringify(structure);
+  const key = JSON.stringify([structure, take.seed, take.mood]);
   if (!deckScores.has(key)) {
     let score = null;
     try {
-      score = musicForStructure(structure).score;
+      score = musicForStructure(structure, {
+        seed: take.seed,
+        mood: take.mood,
+        ...CUT_LIMITS.deck,
+      }).score;
     } catch {
       score = null;
     }
     deckScores.set(key, score);
   }
   return deckScores.get(key);
+}
+
+/**
+ * Each slide's hold snapped to whole bars of the tempo its deck score plays
+ * at in this take, in whole ms, or null when the slides cannot be scored.
+ * Snapping again gives the same holds, so the audit composes the same score
+ * from them.
+ */
+export function deckBarHolds(slides, take) {
+  try {
+    const score = composeScore(structureFromSlides(slides), {
+      seed: take.seed,
+      mood: take.mood,
+      ...CUT_LIMITS.deck,
+    });
+    return scoreHolds(score).map((ms) => Math.round(ms));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The take `render` gives a Wrapped: --seed and --mood when given; with
+ * --new-music, a fresh draw; otherwise the take already recorded in the
+ * index.html it replaces, so re-rendering a fixed caption keeps the music;
+ * and for a first render, a fresh draw.
+ */
+function renderTake(options, outHtml, deps) {
+  const { mood, seed } = musicOptions({
+    mood: options.mood,
+    seed: options.seed,
+  });
+  const fresh = options["new-music"] === true;
+  if (fresh && seed !== undefined)
+    throw new WrappedError(
+      "--new-music draws a fresh seed; leave --seed out, or pass --seed alone to pick a take",
+    );
+  const before =
+    fresh || !fs.existsSync(outHtml)
+      ? null
+      : deckTake(fs.readFileSync(outHtml, "utf8"));
+  const drawn =
+    seed === undefined && !before
+      ? drawTake({ mood, randomInt: deps.randomInt })
+      : null;
+  return {
+    seed: seed ?? before?.seed ?? drawn.seed,
+    mood:
+      mood ??
+      before?.mood ??
+      drawn?.mood ??
+      drawTake({ randomInt: deps.randomInt }).mood,
+  };
+}
+
+const SLIDE_TAG_RE = /<section\b[^>]*\bclass="slide\b[^"]*"[^>]*>/g;
+
+/** The deck with each slide's data-dur set to `holds`, in slide order. */
+function withHolds(html, holds) {
+  let k = 0;
+  return html.replace(SLIDE_TAG_RE, (tag) => {
+    const ms = holds[k];
+    k += 1;
+    return ms === undefined
+      ? tag
+      : tag.replace(/\bdata-dur="[^"]*"/, `data-dur="${ms}"`);
+  });
 }
 
 /** The deck's tab icon: a rounded code mark in the theme's main accent. */
@@ -5435,7 +5557,7 @@ function themeRootCss(theme) {
  * displayed aggregates of deck-stats.json. Media comes from the
  * media-manifest.json next to deck-stats.json (or --media-manifest).
  */
-export function render(options = {}) {
+export function render(options = {}, deps = {}) {
   const statsPath = options.stats;
   if (!statsPath)
     throw new WrappedError("render needs --stats <deck-stats.json>");
@@ -5528,12 +5650,25 @@ export function render(options = {}) {
       () => `/*STATS*/${jsonForScript(S)}/*END*/;`,
     );
   // The deck's own sound: the score its slides and holds compose, with the
-  // engine that plays it, inside the same script. A deck whose slides cannot
-  // be scored keeps no music block and no button.
-  const score =
-    options.sound === false || options["no-sound"]
-      ? null
-      : deckMusicScore(readSlides(html));
+  // engine that plays it, inside the same script. Each slide's hold is first
+  // snapped to whole bars of the score's tempo, so auto-play changes slides
+  // on bar lines. A deck whose slides cannot be scored keeps no music block,
+  // no button and its own holds.
+  // The take (seed and mood) is this Wrapped's own: drawn at random the first
+  // time, then kept from the deck it replaces (see renderTake).
+  let score = null;
+  if (options.sound !== false && !options["no-sound"]) {
+    const take = renderTake(
+      options,
+      path.join(options.out, "index.html"),
+      deps,
+    );
+    const holds = deckBarHolds(readSlides(html), take);
+    if (holds) {
+      html = withHolds(html, holds);
+      score = deckMusicScore(readSlides(html), take);
+    }
+  }
   if (score)
     html = html.replace(
       MUSIC_BLOCK_RE,
@@ -5553,6 +5688,15 @@ export function render(options = {}) {
     slides: slides.length,
     warnings: ctx.warnings,
     media: [...ctx.usedMedia],
+    music: score
+      ? {
+          seed: score.seed,
+          mood: score.mood,
+          key: score.key,
+          mode: score.mode,
+          bpm: score.bpm,
+        }
+      : null,
   };
 }
 
@@ -5770,10 +5914,23 @@ function auditMusic(text, doc, findings) {
   try {
     embedded = JSON.parse(scoreMatch?.[1] ?? "");
   } catch {
-    fail("the music block has no readable /*SCORE*/ JSON");
+    fail(
+      "the music block has no readable /*SCORE*/ JSON: render the deck again",
+    );
     return;
   }
-  const expected = deckMusicScore(readSlides(text));
+  const take = { seed: embedded?.seed, mood: embedded?.mood };
+  if (!isTake(take)) {
+    fail(
+      "the embedded score's seed must be a whole number from 0 to 4294967295 and its mood one of " +
+        `${MOODS.join(", ")}: render the deck again`,
+      !Number.isInteger(take.seed) || take.seed < 0 || take.seed > 4294967295
+        ? "seed"
+        : "mood",
+    );
+    return;
+  }
+  const expected = deckMusicScore(readSlides(text), take);
   if (!expected) {
     fail("the deck's slides cannot be scored, so it must carry no music");
     return;
@@ -5781,6 +5938,7 @@ function auditMusic(text, doc, findings) {
   const want = JSON.stringify(expected);
   if (JSON.stringify(embedded) !== want) {
     const where = [
+      "version",
       "seed",
       "mood",
       "key",
@@ -5792,9 +5950,7 @@ function auditMusic(text, doc, findings) {
       (k) => JSON.stringify(embedded?.[k]) !== JSON.stringify(expected[k]),
     );
     fail(
-      where
-        ? `the embedded score differs from the one the slides compose (${where})`
-        : "the embedded score differs from the one the slides compose (sections)",
+      `the embedded score differs from the one the slides compose (${where ?? "sections"}): render the deck again`,
       where ?? "sections",
     );
     return;
@@ -6753,6 +6909,35 @@ function musicOptions(options) {
 }
 
 /**
+ * The take `music` and `video` compose in: --seed and --mood when given, else
+ * the one the deck recorded, so the deck and its videos share one track; a
+ * deck rendered without sound gets a fresh draw.
+ */
+function takeFor(tune, html, deps = {}) {
+  const recorded = deckTake(html);
+  const drawn =
+    tune.seed === undefined && !recorded
+      ? drawTake({ mood: tune.mood, randomInt: deps.randomInt })
+      : null;
+  return {
+    seed: tune.seed ?? recorded?.seed ?? drawn.seed,
+    mood:
+      tune.mood ??
+      recorded?.mood ??
+      drawn?.mood ??
+      drawTake({ randomInt: deps.randomInt }).mood,
+  };
+}
+
+/** An edited score fits a cut only with one section per slide of that cut. */
+function checkScoreFits(score, slideCount, cut) {
+  if (score.sections.length !== slideCount)
+    throw new WrappedError(
+      `--score has ${score.sections.length} sections but the ${cut} cut has ${slideCount} slides; print a fresh score for this deck and cut with the music command (--cut ${cut} --print-score) and edit that`,
+    );
+}
+
+/**
  * Composes original music for a deck's cut and writes it as a 48 kHz stereo
  * WAV, with no ffmpeg. It reads the deck's slide structure only (each slide's
  * kind, hold time and whether it counts a number up), never its words, the
@@ -6760,7 +6945,7 @@ function musicOptions(options) {
  * (no WAV unless --out is also given) so it can be edited and passed back
  * with --score.
  */
-export function music(options = {}) {
+export function music(options = {}, deps = {}) {
   if (!options.html || (!options.out && !options["print-score"]))
     throw new WrappedError(
       "music needs --html <index.html> and --out <file.wav> (or --print-score)",
@@ -6768,32 +6953,39 @@ export function music(options = {}) {
   const cut = String(options.cut ?? "full");
   if (cut !== "full" && cut !== "short" && cut !== "deck")
     throw new WrappedError("--cut takes full, short or deck");
-  const { mood, seed, score } = musicOptions(options);
+  const tune = musicOptions(options);
+  const { score } = tune;
   if (!fs.existsSync(String(options.html)))
     throw new WrappedError(`--html ${options.html} does not exist`);
-  const slides = readSlides(fs.readFileSync(options.html, "utf8"));
+  const deckHtml = fs.readFileSync(options.html, "utf8");
+  const slides = readSlides(deckHtml);
   if (!slides.length) throw new WrappedError("The deck has no slides");
+  const { mood, seed } = score ? tune : takeFor(tune, deckHtml, deps);
   // `deck` is what the interactive deck plays: every slide held for its own
   // time, nothing scaled down to fit a video.
+  // The cut's holds (scaled to fit a video cut) are snapped to whole bars of
+  // the score's tempo: the same track `video` records for that cut.
   const plan = cut === "deck" ? null : cutPlan(slides, cut);
   const structure = plan
     ? structureFromPlan(plan, slides)
     : structureFromSlides(slides);
-  const cutMs = plan
-    ? plan.durationMs
-    : slides.reduce((sum, s) => sum + s.durationMs, 0);
+  if (score) checkScoreFits(score, structure.length, cut);
   let result;
   try {
     result = musicForStructure(structure, {
       mood,
       seed,
       score,
+      ...CUT_LIMITS[cut],
     });
   } catch (error) {
     throw new WrappedError(`music failed: ${error.message}`);
   }
-  if (score && Math.abs(result.durationMs - cutMs) > 100)
-    result.warning = `the score lasts ${(result.durationMs / 1000).toFixed(1)} s but the ${cut} cut lasts ${(cutMs / 1000).toFixed(1)} s`;
+  const deckMs = slides.reduce((sum, s) => sum + s.durationMs, 0);
+  if (score && cut === "deck" && Math.abs(result.durationMs - deckMs) > 100)
+    result.warning = `the score lasts ${(result.durationMs / 1000).toFixed(1)} s but the deck's slides last ${(deckMs / 1000).toFixed(1)} s`;
+  else if (score && cut !== "deck" && result.durationMs > cutCapMs(cut) + 1)
+    result.warning = `the score lasts ${(result.durationMs / 1000).toFixed(1)} s, longer than the ${cut} cut's ${cutCapMs(cut) / 1000} s: video refuses it`;
   if (options.out) {
     let file = path.resolve(String(options.out));
     if (fs.existsSync(file) && fs.statSync(file).isDirectory())
@@ -6865,6 +7057,8 @@ export async function video(options = {}, deps = {}) {
   const slides = readSlides(html);
   if (!slides.length)
     throw new WrappedError("The deck has no slides to record");
+  // The deck's own take, unless --seed, --mood or --score says otherwise.
+  if (tune && !tune.score) Object.assign(tune, takeFor(tune, html, deps));
 
   // 2. The caption, from the deck's own words, through the same leak rules.
   const caption = buildCaption(slides, { year: inputs.stats.year });
@@ -6903,11 +7097,40 @@ export async function video(options = {}, deps = {}) {
     VIDEO_FILES.caption,
   ]);
 
-  // 4. Record into a private temp folder; move into --out only once all is done.
+  // 4. Each cut's plan. With an original score, the music comes first: its
+  // bar grid sets the holds, so every slide change lands on a bar line. It
+  // is composed from the cut's slide structure alone (never the stats or a
+  // manifest). The full and 4:5 cuts share one plan and one track.
   const plans = {};
-  if (cuts.includes("full") || cuts.includes("feed"))
-    plans.full = cutPlan(slides, "full", { fps });
-  if (cuts.includes("short")) plans.short = cutPlan(slides, "short", { fps });
+  const composed = {};
+  const wanted = [];
+  if (cuts.includes("full") || cuts.includes("feed")) wanted.push("full");
+  if (cuts.includes("short")) wanted.push("short");
+  for (const cut of wanted) {
+    let plan = cutPlan(slides, cut, { fps });
+    if (generated) {
+      const structure = structureFromPlan(plan, slides);
+      if (tune.score) checkScoreFits(tune.score, structure.length, cut);
+      let result;
+      try {
+        result = (deps.musicForStructure ?? musicForStructure)(structure, {
+          ...tune,
+          ...CUT_LIMITS[cut],
+        });
+      } catch (error) {
+        throw new WrappedError(`music failed: ${error.message}`);
+      }
+      const holds = scoreHolds(result.score);
+      const total = holds.reduce((a, b) => a + b, 0);
+      if (total > cutCapMs(cut) + 1)
+        throw new WrappedError(
+          `--score lasts ${(total / 1000).toFixed(1)} s but the ${cut} cut may last at most ${cutCapMs(cut) / 1000} s; print a fresh score for this deck with the music command and edit that`,
+        );
+      plan = cutPlan(slides, cut, { fps, holds });
+      composed[cut] = result;
+    }
+    plans[cut] = plan;
+  }
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "code-wrapped-video-"));
   const produced = [];
   const scores = {};
@@ -6967,24 +7190,11 @@ export async function video(options = {}, deps = {}) {
       "index.html",
     );
     fs.writeFileSync(deckFile, htmlBytes);
-    // The original score of each cut, composed from its frame plan alone
-    // (never the stats or a manifest) and written into the temp folder, which
-    // is removed with everything else. The full and 4:5 cuts share one track.
+    // Each cut's original score, written into the temp folder, which is
+    // removed with everything else.
     const trackFor = (plan, cut) => {
       if (!generated) return ownAudio;
-      let result;
-      try {
-        result = (deps.musicForStructure ?? musicForStructure)(
-          structureFromPlan(plan, slides),
-          tune,
-        );
-      } catch (error) {
-        throw new WrappedError(`music failed: ${error.message}`);
-      }
-      if (tune.score && Math.abs(result.durationMs - plan.durationMs) > 100)
-        throw new WrappedError(
-          `--score lasts ${(result.durationMs / 1000).toFixed(1)} s but the ${cut} cut lasts ${(plan.durationMs / 1000).toFixed(1)} s; print a fresh score for this deck with the music command and edit that`,
-        );
+      const result = composed[cut];
       const file = path.join(work, `music-${cut}.wav`);
       writeWav(file, result.left, result.right, result.sampleRate);
       scores[cut] = {
@@ -7130,6 +7340,7 @@ const BOOLEAN_FLAGS = new Set([
   "no-sound",
   "no-credit",
   "no-music",
+  "new-music",
 ]);
 const REPEATABLE = new Set(["group"]);
 
@@ -7169,6 +7380,7 @@ export const USAGE = `code_wrapped.mjs <command> [options]
   sanitize  --run-dir <dir> [--split-by-group]
   media     --run-dir <dir> [--max-per-build 3] [--approve id,id] [--gh-fixture f.json | --stats-export f.json]
   render    --stats <deck-stats.json> --out <dist> [--stories stories.json] [--name N] [--year YYYY] [--no-sound] [--no-credit]
+            [--mood m] [--seed n | --new-music]
   audit     --html <index.html> --stats <deck-stats.json> [--manifest m.json] [--json]
   video     --html <index.html> --stats <deck-stats.json> --out <dir> [--manifest m.json]
             [--media-manifest m.json] [--cuts full,short,feed]
@@ -7234,11 +7446,15 @@ export async function runCli(argv, io = {}, deps = {}) {
         return 0;
       }
       case "render": {
-        const result = render(options);
+        const result = render(options, deps);
         for (const w of result.warnings) stderr.write(`warning: ${w}\n`);
         say(
           `Wrote ${result.html} (${result.slides} slides). Run audit before sharing it.`,
         );
+        if (result.music)
+          say(
+            `Music: mood ${result.music.mood}, ${result.music.key} ${result.music.mode}, ${result.music.bpm} bpm, seed ${result.music.seed}. Re-rendering into the same --out keeps it; --new-music draws another.`,
+          );
         return 0;
       }
       case "audit": {
@@ -7282,7 +7498,7 @@ export async function runCli(argv, io = {}, deps = {}) {
         return 0;
       }
       case "music": {
-        const result = music(options);
+        const result = music(options, deps);
         if (result.warning) stderr.write(`warning: ${result.warning}\n`);
         if (options["print-score"]) say(formatScore(result.score));
         if (result.file)

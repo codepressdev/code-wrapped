@@ -2161,8 +2161,9 @@
           reduce.matches && !root.dataset.mode.startsWith("video");
 
         // ---- sound: original music, silent until the button is tapped.
-        // MUSIC holds the score and the engine that renders it; each slide's
-        // section is rendered in small slices and scheduled on the slide clock.
+        // MUSIC holds the score and the engine that renders it as one
+        // continuous track; it is rendered a slice at a time, a few seconds
+        // ahead, and the slices are scheduled back to back.
         const snd = document.getElementById("snd");
         const sound = (() => {
           const none = {
@@ -2179,7 +2180,8 @@
           if (score.sections.length !== slides.length) return none;
           const BUDGET_MS = 8;
           const FADE_S = 0.12;
-          const LEAD_S = 0.04;
+          const LEAD_S = 0.05;
+          const AHEAD_S = 4;
           let ctx = null;
           let rate = 48000;
           let chunk = 0;
@@ -2187,11 +2189,9 @@
           let phase = "off";
           let asked = false;
           let timer = 0;
-          let cur = 0;
-          let plays = [];
-          let current = null;
+          let play = null;
           let engine = null;
-          const cache = new Map();
+          let starts = null;
 
           function setPhase(p) {
             phase = p;
@@ -2231,110 +2231,70 @@
             return curve;
           }
 
-          // Sections render a slice at a time, the current slide first.
-          function ensure(k) {
-            let sec = cache.get(k);
-            if (!sec) {
-              const r = engine.createSectionRenderer(score, k, rate);
-              sec = {
-                k,
-                r,
-                total: r.length,
-                made: 0,
-                chunks: [],
-                l: new Float32Array(chunk),
-                rr: new Float32Array(chunk),
-                n: 0,
-                done: false,
-              };
-              cache.set(k, sec);
-            }
-            return sec;
-          }
-          function feed(p) {
-            if (p.dead) return;
+          // How far ahead of the speaker the scheduled slices reach, in s.
+          const ahead = (p) =>
+            p.started ? p.base + p.sent / rate - ctx.currentTime : 0;
+          function push(p) {
+            const buf = ctx.createBuffer(2, p.n, rate);
+            buf.copyToChannel(p.l.subarray(0, p.n), 0);
+            buf.copyToChannel(p.rr.subarray(0, p.n), 1);
             const now = ctx.currentTime;
-            // A slide's music begins at its downbeat: when rendering took
-            // longer than the lead, begin once the first slice is ready rather
-            // than skipping into it.
-            if (p.rebase && p.next === 0 && p.sec.chunks.length) {
-              p.base = Math.max(p.base, now + 0.01);
-              p.rebase = false;
+            if (!p.started) {
+              p.started = true;
+              p.base = now + LEAD_S;
             }
-            while (p.next < p.sec.chunks.length) {
-              const j = p.next;
-              p.next += 1;
-              const buf = p.sec.chunks[j];
-              const when = p.base + (j * chunk) / rate;
-              if (when + buf.duration <= now) continue;
-              const src = ctx.createBufferSource();
-              src.buffer = buf;
-              src.connect(p.gain);
-              if (when >= now) src.start(when);
-              else src.start(now, now - when);
-              p.sources.push(src);
-              src.onended = () => {
-                src.disconnect();
-                const x = p.sources.indexOf(src);
-                if (x >= 0) p.sources.splice(x, 1);
-                if (
-                  !p.sources.length &&
-                  p.sec.done &&
-                  p.next >= p.sec.chunks.length
-                ) {
-                  p.gain.disconnect();
-                  plays = plays.filter((q) => q !== p);
-                }
-              };
-              if (p === current && phase === "loading") setPhase("on");
-            }
-          }
-          function push(sec, count) {
-            const buf = ctx.createBuffer(2, count, rate);
-            buf.copyToChannel(sec.l.subarray(0, count), 0);
-            buf.copyToChannel(sec.rr.subarray(0, count), 1);
-            sec.chunks.push(buf);
-            sec.n = 0;
-            for (const p of plays) if (p.sec === sec) feed(p);
-          }
-          function work(sec, t0) {
-            while (!sec.done && performance.now() - t0 < BUDGET_MS) {
-              const want = Math.min(1024, chunk - sec.n, sec.total - sec.made);
-              const got = sec.r.render(
-                sec.l.subarray(sec.n),
-                sec.rr.subarray(sec.n),
-                want,
-              );
-              sec.n += got;
-              sec.made += got;
-              if (got === 0 || sec.made >= sec.total) {
-                sec.done = true;
-                if (sec.n) push(sec, sec.n);
-                sec.r = null;
-              } else if (sec.n >= chunk) push(sec, sec.n);
-            }
+            // Rendering fell behind: the rest of the track starts a little
+            // later rather than skipping ahead.
+            if (p.base + p.sent / rate < now)
+              p.base = now + LEAD_S - p.sent / rate;
+            const src = ctx.createBufferSource();
+            src.buffer = buf;
+            src.connect(p.gain);
+            src.start(p.base + p.sent / rate);
+            p.sent += p.n;
+            p.n = 0;
+            p.sources.push(src);
+            src.onended = () => {
+              src.disconnect();
+              const x = p.sources.indexOf(src);
+              if (x >= 0) p.sources.splice(x, 1);
+              if (!p.sources.length && p.done) p.gain.disconnect();
+            };
+            if (p === play && phase === "loading") setPhase("on");
           }
           function pump() {
             timer = 0;
-            if (!ctx || phase === "off") return;
+            const p = play;
+            if (!ctx || phase === "off" || !p || p.done) return;
             const t0 = performance.now();
             try {
-              // This slide, the next, and one more; the one just left stays.
-              const order = [0, 1, 2]
-                .map((d) => cur + d)
-                .filter((k) => k < slides.length);
-              for (const k of [...cache.keys()])
-                if (k < cur - 1 || k > cur + 2) cache.delete(k);
-              for (const k of order) {
-                const sec = ensure(k);
-                work(sec, t0);
-                if (!sec.done) break;
+              if (!p.r)
+                p.r = engine.createTrackRenderer(score, rate, {
+                  fromSample: p.from,
+                });
+              while (
+                !p.done &&
+                performance.now() - t0 < BUDGET_MS &&
+                ahead(p) < AHEAD_S
+              ) {
+                const want = Math.min(1024, chunk - p.n);
+                const got = p.r.render(
+                  p.l.subarray(p.n),
+                  p.rr.subarray(p.n),
+                  want,
+                );
+                p.n += got;
+                if (got < want) {
+                  p.done = true;
+                  p.r = null;
+                  if (p.n) push(p);
+                } else if (p.n >= chunk) push(p);
               }
-              const busy = order.some((k) => !cache.get(k).done);
-              if (busy) timer = setTimeout(pump, 0);
             } catch (e) {
               turnOff();
+              return;
             }
+            if (!p.done) timer = setTimeout(pump, ahead(p) < AHEAD_S ? 0 : 250);
           }
           const kick = () => {
             if (!timer && ctx && phase !== "off") timer = setTimeout(pump, 0);
@@ -2342,7 +2302,8 @@
 
           function retire(p, fade) {
             p.dead = true;
-            plays = plays.filter((q) => q !== p);
+            p.done = true;
+            p.r = null;
             const t = ctx.currentTime;
             if (fade && asked) {
               p.gain.gain.cancelScheduledValues(t);
@@ -2356,8 +2317,12 @@
                 /* already stopped */
               }
             }
+            // Nothing was scheduled yet: no slice's end will let it go.
+            if (!p.sources.length) p.gain.disconnect();
           }
-          function start(k, elapsedMs, fade) {
+          // Plays the track from slide i's start plus elapsedMs.
+          function begin(i, elapsedMs, fade) {
+            if (play) retire(play, fade);
             const t = ctx.currentTime;
             const g = ctx.createGain();
             g.connect(sink);
@@ -2365,34 +2330,35 @@
               g.gain.setValueAtTime(0, t);
               g.gain.linearRampToValueAtTime(1, t + 0.01);
             }
-            const p = {
-              sec: ensure(k),
+            play = {
+              r: null,
+              from: starts[i] + Math.round((elapsedMs * rate) / 1000),
               gain: g,
-              base: t + LEAD_S - elapsedMs / 1000,
-              next: 0,
+              base: 0,
+              sent: 0,
+              started: false,
               sources: [],
+              l: new Float32Array(chunk),
+              rr: new Float32Array(chunk),
+              n: 0,
+              done: false,
               dead: false,
-              rebase: elapsedMs < 1000,
             };
-            plays.push(p);
-            current = p;
-            feed(p);
+            clearTimeout(timer);
+            timer = 0;
             kick();
           }
 
-          // A slide began: restart the music at its downbeat. A tap, key or
-          // back crossfades from whatever sounds; the latest one wins. When the
-          // deck moves on by itself the last slide's tail rings out.
+          // A slide began. When the deck moves on by itself the track simply
+          // carries on: every hold is whole bars of its tempo. A tap, key or
+          // back starts the track again from that slide's point in it.
           function slideChanged(i, auto) {
-            cur = i;
-            if (!live() || state.seeking || !engine) return;
-            if (!auto) for (const p of plays.slice()) retire(p, true);
-            start(i, 0, !auto);
+            if (!live() || state.seeking || !engine || auto) return;
+            begin(i, 0, true);
           }
           function resync() {
             if (!live() || !engine) return;
-            for (const p of plays.slice()) retire(p, false);
-            start(state.i, state.t, true);
+            begin(state.i, state.t, true);
             sync();
           }
           function turnOn() {
@@ -2404,7 +2370,7 @@
                   ctx = new Ctor();
                 }
                 rate = ctx.sampleRate;
-                chunk = Math.round(rate * 0.4);
+                chunk = Math.round(rate * 0.25);
                 const master = ctx.createGain();
                 master.gain.value = Math.pow(10, score.master.gainDb / 20);
                 const shaper = ctx.createWaveShaper();
@@ -2422,7 +2388,6 @@
               ctx.resume().catch(() => {});
               asked = true;
               setPhase("loading");
-              cur = state.i;
               // The engine is built right after the tap, not inside it.
               timer = setTimeout(boot, 0);
               sync();
@@ -2435,7 +2400,8 @@
             if (phase === "off") return;
             try {
               engine = engine || MUSIC.load();
-              start(state.i, state.t, false);
+              starts = starts || engine.scoreTimeline(score, rate).starts;
+              begin(state.i, state.t, false);
               sync();
             } catch (e) {
               turnOff();
@@ -2445,8 +2411,8 @@
             clearTimeout(timer);
             timer = 0;
             if (ctx) {
-              for (const p of plays.slice()) retire(p, false);
-              current = null;
+              if (play) retire(play, false);
+              play = null;
               asked = false;
               ctx.suspend().catch(() => {});
             }

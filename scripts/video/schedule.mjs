@@ -132,10 +132,39 @@ export function framesFor(holds, fps = DEFAULT_FPS) {
   return frames;
 }
 
-/** The frame plan of one cut. `holds` are the shown times per picked slide, in ms. */
-export function planFrames({ slides, picks, holds, fps = DEFAULT_FPS }) {
+/**
+ * Whole frames per hold with each slide's first frame on its exact start:
+ * every boundary is the nearest frame to the running total, so a slide that
+ * starts on a bar line of the music starts within half a frame of it.
+ */
+export function framesOnGrid(holds, fps = DEFAULT_FPS) {
+  const frames = [];
+  let at = 0;
+  let prev = 0;
+  for (const h of holds) {
+    at += h;
+    const edge = Math.round((at * fps) / 1000);
+    frames.push(Math.max(1, edge - prev));
+    prev += frames[frames.length - 1];
+  }
+  return frames;
+}
+
+/**
+ * The frame plan of one cut. `holds` are the shown times per picked slide, in
+ * ms. With `grid`, each slide's first frame is the nearest to its exact start
+ * (holds from the music's bar grid); otherwise no slide loses a frame below
+ * its hold.
+ */
+export function planFrames({
+  slides,
+  picks,
+  holds,
+  fps = DEFAULT_FPS,
+  grid = false,
+}) {
   const segments = [];
-  const counts = framesFor(holds, fps);
+  const counts = grid ? framesOnGrid(holds, fps) : framesFor(holds, fps);
   let frame = 0;
   picks.forEach((slideIndex, k) => {
     const frames = counts[k];
@@ -157,15 +186,35 @@ export function planFrames({ slides, picks, holds, fps = DEFAULT_FPS }) {
   return { fps, frames: frame, durationMs: (frame * 1000) / fps, segments };
 }
 
-/** The full cut (every slide, ≤ 60 s) or the short cut (≤ 20 s). */
-export function cutPlan(slides, cut, { fps = DEFAULT_FPS } = {}) {
+/** The longest a cut may run, in ms. */
+export function cutCapMs(cut) {
+  return cut === "short" ? SHORT_CAP_MS : FULL_CAP_MS;
+}
+
+/**
+ * The full cut (every slide, ≤ 60 s) or the short cut (≤ 20 s). Each hold is
+ * the slide's own, scaled down to fit the cap with a 2 s floor. Pass `holds`
+ * (one per picked slide, in ms) to use the music's bar-grid holds instead:
+ * the plan then puts each slide's first frame on its bar line.
+ */
+export function cutPlan(slides, cut, { fps = DEFAULT_FPS, holds } = {}) {
   if (!slides.length) throw new Error("the deck has no slides");
   const picks =
     cut === "short" ? shortCutSlides(slides) : slides.map((s) => s.index);
-  const capMs = cut === "short" ? SHORT_CAP_MS : FULL_CAP_MS;
-  const holds = scaleDurations(
+  if (holds) {
+    if (holds.length !== picks.length)
+      throw new Error(
+        `${holds.length} holds for the ${picks.length} slides of the ${cut} cut`,
+      );
+    return {
+      cut,
+      picks,
+      ...planFrames({ slides, picks, holds, fps, grid: true }),
+    };
+  }
+  const scaled = scaleDurations(
     picks.map((i) => slides[i].durationMs),
-    { capMs, floorMs: MIN_SLIDE_MS },
+    { capMs: cutCapMs(cut), floorMs: MIN_SLIDE_MS },
   );
-  return { cut, picks, ...planFrames({ slides, picks, holds, fps }) };
+  return { cut, picks, ...planFrames({ slides, picks, holds: scaled, fps }) };
 }

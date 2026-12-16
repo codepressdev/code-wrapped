@@ -6,23 +6,41 @@ import {
   calibrateScore,
   composeScore,
   assertScore,
+  MAX_TRACK_MS,
   SAMPLE_RATE,
   scoreTimeline,
 } from "./engine.mjs";
 
 export {
+  barMs,
   calibrateScore,
   composeScore,
-  createSectionRenderer,
+  createTrackRenderer,
   limit,
   MAX_SCORE_BYTES,
   measureLufs,
   MOODS,
-  renderSection,
   renderTrack,
   scoreTimeline,
+  snapBars,
   validateScore,
 } from "./engine.mjs";
+
+/**
+ * How each cut's holds are snapped to the bar grid: the most it may last and
+ * the least a slide is shown, in ms. The deck keeps every slide's own hold,
+ * snapped to whole bars, up to the engine's limit.
+ */
+export const CUT_LIMITS = Object.freeze({
+  full: Object.freeze({ capMs: 60_000, floorMs: 2_000 }),
+  short: Object.freeze({ capMs: 20_000, floorMs: 2_000 }),
+  deck: Object.freeze({ capMs: MAX_TRACK_MS, floorMs: 0 }),
+});
+
+/** Each section's hold in ms: whole bars at the score's one tempo. */
+export function scoreHolds(score) {
+  return scoreTimeline(score).durMs;
+}
 export { encodeWav, writeWav } from "./wav.mjs";
 
 /**
@@ -56,15 +74,30 @@ export function structureFromSlides(slides) {
 
 /**
  * Composes (or takes `options.score`), measures and levels the music for a
- * structure. Returns { score, left, right, sampleRate, lufs, peakDb, durationMs }.
- * With a score, `mood` and `seed` are ignored; its gain is measured again so an
- * edited score is always at -14 LUFS.
+ * structure, its holds snapped to whole bars within `capMs` and not under
+ * `floorMs` (see CUT_LIMITS). Returns { score, left, right, sampleRate, lufs,
+ * peakDb, durationMs }; the score's sections give the snapped holds. With a
+ * score, `mood` and `seed` are ignored, its bars define the holds and it needs
+ * one section per slide; its gain is measured again so an edited score is
+ * always at -14 LUFS.
  */
 export function musicForStructure(structure, options = {}) {
   const rate = options.sampleRate ?? SAMPLE_RATE;
+  if (options.score) {
+    assertScore(options.score);
+    if (options.score.sections.length !== structure.length)
+      throw new Error(
+        `the score has ${options.score.sections.length} sections but there are ${structure.length} slides`,
+      );
+  }
   const start = options.score
-    ? assertScore(options.score)
-    : composeScore(structure, { mood: options.mood, seed: options.seed });
+    ? options.score
+    : composeScore(structure, {
+        mood: options.mood,
+        seed: options.seed,
+        capMs: options.capMs,
+        floorMs: options.floorMs,
+      });
   const done = calibrateScore(start, rate);
   return {
     score: done.score,

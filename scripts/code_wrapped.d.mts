@@ -111,6 +111,14 @@ export interface Deps {
   ghRetry?: Pick<RetryOptions, "attempts" | "sleep" | "now" | "random">;
   /** Stands in for reading a brand file during collect's brand scan. */
   readBrandFile?: (file: string) => string;
+  /** Stands in for node:crypto's randomInt (max exclusive) when a Wrapped draws its music's seed and mood. */
+  randomInt?: (min: number, max: number) => number;
+}
+
+/** A Wrapped's music take: the seed and mood its score is composed from. */
+export interface MusicTake {
+  seed: number;
+  mood: import("./music/engine.mjs").Mood;
 }
 
 export interface GroupSpec {
@@ -786,30 +794,41 @@ export declare const CREDIT_LINE: string;
 export declare function creditSlideIndex(
   slides: ReadonlyArray<{ kind?: string }>,
 ): number;
-export declare function render(options: {
-  stats: string | DeckStats;
-  out: string;
-  stories?: string | Stories;
-  name?: string;
-  year?: string | number;
-  template?: string;
-  "media-manifest"?: string;
-  /** brand-candidates.json (default: next to the stats file), or the object itself as `brand`. */
-  "brand-candidates"?: string;
-  brand?: BrandCandidates;
-  /** false (or "no-sound") leaves the deck without its sound button and score. */
-  sound?: boolean;
-  "no-sound"?: boolean;
-  /** false (or "no-credit") leaves out the "Make yours" line on the last slide. */
-  credit?: boolean;
-  "no-credit"?: boolean;
-}): {
+export declare function render(
+  options: {
+    stats: string | DeckStats;
+    out: string;
+    stories?: string | Stories;
+    name?: string;
+    year?: string | number;
+    template?: string;
+    "media-manifest"?: string;
+    /** brand-candidates.json (default: next to the stats file), or the object itself as `brand`. */
+    "brand-candidates"?: string;
+    brand?: BrandCandidates;
+    /** false (or "no-sound") leaves the deck without its sound button and score. */
+    sound?: boolean;
+    "no-sound"?: boolean;
+    /** false (or "no-credit") leaves out the "Make yours" line on the last slide. */
+    credit?: boolean;
+    "no-credit"?: boolean;
+    /** The music's mood; a first render draws one at random. */
+    mood?: string;
+    /** The music's seed; a first render draws one at random, a re-render keeps the deck's. */
+    seed?: string | number;
+    /** Draw a fresh seed (and mood, unless --mood) instead of keeping the deck's. */
+    "new-music"?: boolean;
+  },
+  deps?: Pick<Deps, "randomInt">,
+): {
   html: string;
   slides: number;
   warnings: string[];
   media: string[];
   /** Where the deck's theme came from. */
   theme: "stories" | "scan" | "fallback";
+  /** The deck's music take and what it composed; null without sound. */
+  music: (MusicTake & { key: string; mode: string; bpm: number }) | null;
 };
 export declare function parseHtmlSurfaces(html: string): HtmlSurfaces;
 /** The deck gate: number parity, media gate and leak scan. Reused by the video export. */
@@ -934,6 +953,8 @@ export interface FrameEncoder {
 }
 export interface VideoDeps {
   log?: (line: string) => void;
+  /** Stands in for node:crypto's randomInt when a deck without a recorded take draws one. */
+  randomInt?: (min: number, max: number) => number;
   /** null means "not found"; leave out to search this machine. */
   chromePath?: string | null;
   ffmpegPath?: string | null;
@@ -1032,14 +1053,30 @@ export interface MusicCommandResult {
   warning?: string;
 }
 /** Composes original music from the deck's slide structure only and writes a WAV. */
-export declare function music(options: CliOptions): MusicCommandResult;
+export declare function music(
+  options: CliOptions,
+  deps?: Pick<Deps, "randomInt">,
+): MusicCommandResult;
+/** A fresh random take; `randomInt` defaults to node:crypto's. */
+export declare function drawTake(options?: {
+  mood?: import("./music/engine.mjs").Mood;
+  randomInt?: (min: number, max: number) => number;
+}): MusicTake;
+/** The take recorded in a rendered deck's music block, or null. */
+export declare function deckTake(html: string): MusicTake | null;
 /**
  * The score a deck plays: composed from its slides, each held for its own
- * data-dur with nothing capped, and leveled. Null when the slides cannot be scored.
+ * data-dur snapped to whole bars, and leveled. Null when the slides cannot be scored.
  */
 export declare function deckMusicScore(
   slides: DeckSlide[],
+  take: MusicTake,
 ): import("./music/engine.mjs").Score | null;
+/** Each slide's hold snapped to whole bars of the deck score's tempo, in ms; null when it cannot be scored. */
+export declare function deckBarHolds(
+  slides: DeckSlide[],
+  take: MusicTake,
+): number[] | null;
 export declare function scaleDurations(
   durations: number[],
   options?: { capMs?: number; floorMs?: number },
@@ -1051,10 +1088,12 @@ export declare function slideTimeAt(
   pageMs: number,
 ): number;
 export declare function framesFor(holds: number[], fps?: number): number[];
+export declare function framesOnGrid(holds: number[], fps?: number): number[];
+export declare function cutCapMs(cut: string): number;
 export declare function cutPlan(
   slides: DeckSlide[],
   cut: "full" | "short",
-  options?: { fps?: number },
+  options?: { fps?: number; holds?: number[] },
 ): CutPlan;
 export declare function frameList(
   plan: FramePlan,

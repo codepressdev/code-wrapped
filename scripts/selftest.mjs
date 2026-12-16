@@ -529,17 +529,14 @@ check("music writes a valid 48 kHz stereo 16-bit WAV, with no ffmpeg", () => {
   assert.equal(bytes.readUInt16LE(34), 16, "16-bit");
   const data = bytes.readUInt32LE(40);
   assert.equal(bytes.length, 44 + data);
-  // The music lasts as long as the deck's slides, one beat-aligned section each.
+  // The music is the full cut: every slide whole bars of one tempo, at least
+  // 2 s each, 60 s at most.
   const html = readFileSync(deck.html, "utf8");
-  const holds = [...html.matchAll(/<section\b[^>]*\bdata-dur="(\d+)"/g)].map(
-    (m) => Number(m[1]),
-  );
+  const slides = [...html.matchAll(/<section\b[^>]*\bdata-dur="(\d+)"/g)];
   const seconds = data / 4 / 48000;
-  // The full cut is 60 s at most.
-  const expected = Math.min(60, holds.reduce((a, b) => a + b, 0) / 1000);
   assert.ok(
-    Math.abs(seconds - expected) < 0.5,
-    `${seconds} s of music for ${expected} s of slides`,
+    seconds <= 60.01 && seconds >= 2 * slides.length,
+    `${seconds} s of music for ${slides.length} slides`,
   );
   let peak = 0;
   for (let i = 44; i + 1 < bytes.length; i += 2)
@@ -617,8 +614,8 @@ check(
     assert.equal(clean.status, 0, `${clean.stdout}\n${clean.stderr}`);
     const planted = audit(
       html.replace(
-        "return Object.freeze({ createSectionRenderer",
-        "fetch('/x');\nreturn Object.freeze({ createSectionRenderer",
+        "return Object.freeze({ createTrackRenderer",
+        "fetch('/x');\nreturn Object.freeze({ createTrackRenderer",
       ),
     );
     assert.equal(planted.status, 2, "a network call in the deck is refused");
