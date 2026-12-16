@@ -2050,6 +2050,24 @@ export function snapBars(durations, bpm, capMs, floorMs) {
   return bars;
 }
 
+/** The longest cut that is a trailer: its slides hold only a bar or two each. */
+const TRAILER_MAX_MS = 20_000;
+/** The closing cadence's level after a short last body in a trailer. */
+const SOFT_CADENCE = 0.7;
+/**
+ * In a trailer, a last body under two bars has no room to build up to the
+ * closer, so the cadence enters softer and the change stays within 6 dB.
+ * Longer cuts keep the full cadence.
+ */
+function softCadence(capMs, barsBefore) {
+  return (
+    typeof capMs === "number" &&
+    capMs <= TRAILER_MAX_MS &&
+    typeof barsBefore === "number" &&
+    barsBefore < 2
+  );
+}
+
 /** The arrangement: an intro, a build, drops, one breakdown in a longer deck, an outro. */
 function arrange(bars) {
   const n = bars.length;
@@ -2273,7 +2291,12 @@ export function composeScore(structure, options) {
 
     const beats = bars[k] * 4;
     const accents = [];
-    if (role === "closer") accents.push({ type: "cadence", beat: 0, level: 1 });
+    if (role === "closer")
+      accents.push({
+        type: "cadence",
+        beat: 0,
+        level: softCadence(opt.capMs, bars[k - 1]) ? SOFT_CADENCE : 1,
+      });
     else if (role === "opener")
       accents.push({ type: "sting", beat: 0, level: 1 });
     else accents.push({ type: "impact", beat: 0, level: levelInto[part] });

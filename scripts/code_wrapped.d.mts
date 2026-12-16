@@ -1028,6 +1028,11 @@ export declare function parseArgs(argv: string[]): {
   positional: string[];
   options: CliOptions;
 };
+/** Whether `argv1` (process.argv[1]) is this script, compared through real paths so a symlinked folder still runs it. */
+export declare function isEntryScript(
+  argv1: string | undefined,
+  file?: string,
+): boolean;
 export declare function runCli(
   argv: string[],
   io?: {
@@ -1252,6 +1257,7 @@ export declare function scaleDurations(
   durations: number[],
   options?: { capMs?: number; floorMs?: number },
 ): number[];
+/** The 20 s cut, a five-act trailer in deck order: opener, hook, top build, a behavioural clue, the persona and the receipt (at most six). */
 export declare function shortCutSlides(slides: DeckSlide[]): number[];
 export declare function slideTimeAt(
   showMs: number,
@@ -1288,6 +1294,7 @@ export declare function audioLengthMs(
   durationMs: number,
   sampleRate?: number,
 ): number;
+/** caption.txt from the slides' own words: the opener, the Builder Archetype reveal and the Act I hook lead. */
 export declare function buildCaption(
   slides: DeckSlide[],
   options?: { year?: number | string | null },

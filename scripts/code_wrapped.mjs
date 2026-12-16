@@ -6158,9 +6158,23 @@ export function creditSlideIndex(slides) {
   return slides.length - 1;
 }
 
-/** A full default story for a deck-stats.json: every slide its data supports. */
+/**
+ * A full default story for a deck-stats.json: every slide its data supports,
+ * in the five-act self-discovery order. Act I opens on scale (the opener, the
+ * year against earlier ones, and a global standing only when it is a true
+ * outlier); Act II is what shipped; Act III the behavioural mirror (the eras,
+ * then the rhythms); Act V the receipt. Act IV, the persona, needs copy the
+ * agent writes, so a default deck has none.
+ */
 export function defaultStories(stats) {
+  // Act I: the hook.
   const slides = [{ kind: "opener" }];
+  if (Object.keys(stats.ytd.by_year).length > 1) slides.push({ kind: "ytd" });
+  // A global standing only when it is a true outlier: nobody gets a middling rank by default.
+  const top = stats.benchmark?.top_pct_bound;
+  if (typeof top === "number" && top <= BENCHMARK_DEFAULT_MAX_PCT)
+    slides.push({ kind: "benchmark" });
+  // Act II: what got built.
   if (stats.totals.shipped_builds > 0) slides.push({ kind: "shipped" });
   const builds = stats.builds.slice(0, 3);
   for (const b of builds) slides.push({ kind: "build", build: b.id });
@@ -6170,19 +6184,21 @@ export function defaultStories(stats) {
       chips: stats.builds.slice(3, 8).map(buildName).filter(Boolean),
     });
   }
-  if (Object.keys(stats.ytd.by_year).length > 1) slides.push({ kind: "ytd" });
-  // A global standing only when it is a true outlier: nobody gets a middling rank by default.
-  const top = stats.benchmark?.top_pct_bound;
-  if (typeof top === "number" && top <= BENCHMARK_DEFAULT_MAX_PCT)
-    slides.push({ kind: "benchmark" });
   if (stats.totals.releases > 0) slides.push({ kind: "releases" });
+  // Act III: the behavioural mirror, the year's chapters first.
+  const activeQuarters = (stats.calendar?.quarters ?? []).filter(
+    (n) => n > 0,
+  ).length;
+  if (stats.patterns?.eras && activeQuarters >= 2)
+    slides.push({ kind: "eras" });
   if (stats.streak.days > 1) slides.push({ kind: "streak" });
-  if (stats.shipping_unit === "prs") slides.push({ kind: "weekday" });
   if (stats.biggest_week.count > 1) slides.push({ kind: "week" });
-  if (stats.languages.top_name) slides.push({ kind: "languages" });
+  if (stats.shipping_unit === "prs") slides.push({ kind: "weekday" });
   slides.push({ kind: "hour" });
   if (stats.agents.merged_prs_with_agent > 0) slides.push({ kind: "agents" });
+  if (stats.languages.top_name) slides.push({ kind: "languages" });
   if (stats.tracks.length > 1) slides.push({ kind: "codebases" });
+  // Act V: the trophy.
   slides.push({ kind: "receipt" });
   return { slides };
 }
@@ -9478,6 +9494,20 @@ export function exitWhenSettled(work) {
   });
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+/**
+ * Whether Node was started on this file. Compared through real paths: on
+ * macOS /tmp and the temp folder are symlinks, and a skill cloned there must
+ * still run its command.
+ */
+export function isEntryScript(argv1, file = __filename) {
+  if (!argv1) return false;
+  try {
+    return fs.realpathSync(argv1) === fs.realpathSync(file);
+  } catch {
+    return path.resolve(argv1) === file;
+  }
+}
+
+if (isEntryScript(process.argv[1])) {
   exitWhenSettled(runCli(process.argv.slice(2)));
 }

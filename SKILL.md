@@ -1,12 +1,12 @@
 ---
 name: code-wrapped
-description: "Turn your year of commits and merged PRs into a shareable 9:16 story deck (offline index.html, plus a social video), with shipped work first. Privacy per repo group (full, generalized or metrics-only); an audit blocks leaks. Triggers: 'code wrapped', 'year in code', 'shipping wrapped', 'github wrapped', 'my year wrapped', '/code-wrapped'."
+description: "Turn your year of commits and merged PRs into a shareable 9:16 story deck (offline index.html, plus a social video), as a five-act story. Privacy per repo group (full, generalized or metrics-only); an audit blocks leaks. Triggers: 'code wrapped', 'year in code', 'shipping wrapped', 'github wrapped', 'my year wrapped', '/code-wrapped'."
 user_invocable: true
 ---
 
 # Code Wrapped
 
-Turn a year of commits and merged pull requests into a story the person wants to share: a phone-shaped, tap-through deck of full-bleed slides. **Shipped work comes first.** Each of their top builds gets its own slide, told as what it lets people do, shown with a screenshot, a short clip or a replay of it working. The numbers (streaks, busiest week, peak hour, languages, agents) come after and stay short.
+Turn a year of commits and merged pull requests into a story the person wants to share: a phone-shaped, tap-through deck of full-bleed slides told as a **5-Act Self-Discovery Storyboard**. It hooks them with what stands out about their year, shows the capabilities they built (each told as what it lets people do, with a screenshot, a short clip or a replay of it working), holds up a mirror to how they work, reveals their Builder Archetype, and ends on a receipt worth posting. You infer the angle, the length and the archetype from their activity and what shipped.
 
 Everything runs on this machine. Raw data never leaves it. What the person shares are the videos and the deck; with their yes, `publish` puts those two online at a link (step 8, Share a link).
 
@@ -104,36 +104,67 @@ If ffmpeg is missing, `media` says so and skips. The deck still renders, with pr
 
 ## 4. Read the person
 
-Before writing a slide, work out what kind of builder this is, so the deck and its music fit them and not everyone. Read `deck-stats.json` only (never `raw_context.json`, commit messages or PR bodies for this):
+Before writing a slide, work out what kind of builder this is and where they genuinely shine. Everything after this (the opening hook, the deck's length, the archetype, the badge on the receipt and the music) follows from it. Read `deck-stats.json` for this; it holds every number a deck may show.
 
 - **What they built:** the builds, how many and how big (`totals.shipped_builds`, `builds.<id>.pr_count`), the languages, the codebases, the share co-written with an agent.
-- **How they shipped:** the `cadence` block. Its `signals` are hints (`night-owl`, `steady`, `sprinter`, `release-machine`…), each with a threshold listed in "Fit the deck to the person" in `references/story-catalog.md`. A year of fewer than 10 units has none.
+- **How they shipped:** the `cadence` block. Its `signals` are hints (`night-owl`, `steady`, `sprinter`, `second-shift`, `accelerating`, `marathoner`…), each with its threshold in "Fit the deck to the person" in `references/story-catalog.md`. A year of fewer than 10 units has none.
+- **What their patterns say:** the `patterns` block. `dual_shift_days` and `dual_shift_pct` (days with daytime work and a return after 9 pm), `night_run` (the longest run of late nights, and the one quiet night inside it), `biggest_day`, `focus` (how much of the work the top builds hold, the typical change size) and `eras` (the four quarters, the peak and the pace from the first to the last).
+- **Where they stand:** `ytd.pace` against earlier years, and `benchmark` (an upper bound on how many GitHub accounts could match their count, from GitHub Octoverse). The benchmark is a flex for true outliers only: a default deck shows it at a bound of 5% or under. Above that, leave it out and say nothing about a global standing.
 
-Then sum them up as a **persona**: a two- to four-word label in your own words ("the night-owl launcher", "the steady weekly shipper") and one sentence. Never show a signal tag as it is. Write it into `stories.json`:
+Then infer the angle that makes them proudest and is true. There is no ladder to climb and no formula: look at what shipped and how, and pick what genuinely stands out. A few of the angles that work:
+
+- an outlier volume, told with the year-to-date jump and the benchmark;
+- growth: a year that outran the last (`ytd.pace`) or a pace that kept climbing (`patterns.eras`);
+- craft and depth: a few flagship builds that hold most of the work and big, considered changes (`patterns.focus`), for someone with a modest count;
+- rhythm: a long streak, a steady weekly cadence, or the second shift after dark (`patterns.dual_shift_days`, `patterns.night_run`);
+- range: many codebases, several languages, a strong agent partnership.
+
+Every slide must be one the person would be proud to share. Leave out any stat that reads as weak or backhanded (a 2-day streak, a quiet quarter, a modest share). Size the deck to the year: about 6 to 8 slides for a focused or quiet year, 9 to 11 for a rich year with several eras; never pad it.
+
+Sum it up as a **persona**, in your own words: a two- to four-word Builder Archetype (`label`, at most 48 characters: "The Second Shift", "The Deep-Craft Architect", "The Compounding Conductor"), one sentence (`line`, at most 200), and optionally a `badge`, the short pill the receipt's Builder Archetype banner wears (28 characters at most as drawn, e.g. `"Top <{{benchmark.top_pct_bound|text}}%"`, `"{{ytd.pace|x}} YoY"`, `"{{streak.days}}-day streak"`). Without a badge the receipt picks a positive fact itself. Never show a signal tag as it is. Write it into `stories.json`:
 
 ```json
 "persona": {
-  "label": "the night-owl launcher",
-  "line": "You did your best work after dark: {{cadence.late_night_pct|pct}} of it landed late at night."
+  "label": "The Second Shift",
+  "line": "Full speed with your team by day, then back after dark for your boldest builds.",
+  "badge": "dual-shift {{patterns.dual_shift_days}}d"
 }
 ```
 
-The persona is copy: numbers are bound (`render` refuses a typed number, so write "late at night", not a typed hour), no confidential names, and `render` and `audit` check it against the redaction manifest like any slide. Let it drive:
+The persona is copy: numbers are bound (`render` refuses a typed number, so write "after dark" in words), no confidential names, and `render` and `audit` check every field against the redaction manifest like any slide. Let it drive:
 
-- **the slides:** which kinds lead, which are left out, their order and emphasis, and an optional persona reveal slide (`references/story-catalog.md`, "Fit the deck to the person");
+- **the story:** the opening hook, which slides lead, which are left out, their order, and the `persona` reveal slide (`references/story-catalog.md`, "The 5-Act Self-Discovery Arc" and "Fit the deck to the person");
+- **the 20-second cut and the caption:** both lead with the persona reveal when the deck has one (`references/video.md`);
 - **the music:** a mood that fits (`references/music.md`, "Fit it to them").
 
-Personas are suggestions you adapt, not boxes. Tell the person the persona you read and why; if they dislike it, rewrite it. They have the last word.
+Treat each persona as a starting point to adapt. Tell the person the archetype you read and why; if they dislike it, rewrite it. They have the last word.
 
 ## 5. Write the stories
 
-Read `references/story-catalog.md` before writing. It has the slide kinds to pick from (a deck uses 8 to 12 of them, with at most 3 `build` slides, shipped work first), how to fit them to the persona, how to tell each build as a story, the visual options, and the confidentiality rewriting rules.
+Read `references/story-catalog.md` before writing. It has the five-act arc, the slide kinds to pick from (with at most 3 `build` slides), how to fit them to the persona, how to tell each build as a capability, the visual options and the confidentiality rewriting rules.
 
-Write `stories.json` next to the edition:
+**The 5-Act Self-Discovery Storyboard.** Each act makes the viewer want the next one:
+
+1. **Act I, the opening hook.** The opener you draw, then the hook you inferred in step 4: the year-to-date jump (`ytd`), the global standing (`benchmark`, outliers only), or a `custom` slide on craft, focus or momentum.
+2. **Act II, the capabilities built.** One to three `build` slides, each a capability, product or unlock synthesized from a cluster of related pull requests, then `more` for the rest (`shipped` may lead into them).
+3. **Act III, the behavioural mirror.** Two or three clues about how they work: `eras`, then the sharpest of `hour`, `streak`, `week`, `agents` or a `custom` plot twist built from `patterns.*`. Write each as **Setup → Reveal**: the lead sets up a question, the number and sentence answer it ("Your team saw you by day." → "11 pm is when you merged most.").
+4. **Act IV, the Builder Archetype.** The `persona` slide pays off the clues: your label as its title, your line under it, two or three bound proof `pills`.
+5. **Act V, the trophy.** The `receipt`, which wears the archetype and your badge in its banner, ready to screenshot and post.
+
+**Copy stays tight.** A lead is 75 characters at most (about 12 words), one idea per slide.
+
+**Show capabilities.** A `build` slide tells what a cluster of work made possible, for the people who use it (a product, a flow, an outcome) and for the developers who build on it (a platform, a workflow, an unlock). Read across a build's pull requests and name the capability they add up to. When a build's titles are thin, look closer before writing: sample a few of its merged pull requests or the code they changed in the person's local clone (for a generalized build, read `generalization_brief.json`), to understand it. Copy no names, numbers or paths from what you read. A single bug fix ("fixed a frozen screen") is never a story: fold it into the capability it served, or leave it out.
+
+Write `stories.json` next to the edition. A 9-slide deck for a builder who grew fast and shipped after dark:
 
 ```json
 {
   "name": "Sam",
+  "persona": {
+    "label": "The Second Shift",
+    "line": "Full speed with your team by day, then back after dark for your boldest builds.",
+    "badge": "{{ytd.pace|x}} YoY"
+  },
   "slides": [
     {
       "kind": "opener",
@@ -142,20 +173,21 @@ Write `stories.json` next to the edition:
         "html": "<div class=\"k-mesh\"></div><div class=\"k-upper\">…</div>"
       }
     },
-    { "kind": "shipped" },
+    { "kind": "ytd", "lead": "You didn’t just ship more. You shifted gears." },
     {
       "kind": "build",
       "build": "b1",
-      "lead": "You built a way to refund part of an order, with every cent accounted for.",
+      "lead": "You turned refunds into one tap, with every cent accounted for.",
       "visual": { "type": "frame", "media": "b1-1" }
     },
     {
       "kind": "build",
       "build": "b2",
+      "lead": "You gave every team a release pipeline that checks itself.",
       "visual": {
         "type": "replay",
-        "title": "Live from your desktop",
-        "lines": ["$ rocket launch --dry-run", "checks passed ✓"]
+        "style": "checks",
+        "lines": ["build passes", "staging deploys", "release tagged ✓"]
       }
     },
     {
@@ -163,8 +195,18 @@ Write `stories.json` next to the edition:
       "media": ["b3-1", "b4-1"],
       "chips": ["Dark mode", "Search"]
     },
-    { "kind": "ytd" },
-    { "kind": "streak" },
+    { "kind": "eras", "lead": "Your year came in chapters." },
+    {
+      "kind": "hour",
+      "lead": "Your team saw you by day. Your best merges came later:"
+    },
+    {
+      "kind": "persona",
+      "pills": [
+        "dual-shift {{patterns.dual_shift_days}}d",
+        "after dark {{hours.after_9pm_pct|pct}}"
+      ]
+    },
     { "kind": "receipt" }
   ],
   "theme": {
@@ -237,7 +279,7 @@ Watch the files before handing them over. Never upload or post them unless the p
 
 **Fit it to them.** Pick the mood from the persona (`references/music.md`, "Fit it to them") and pass it to `render --mood <m>`; leave `--seed` out so the take stays new for this Wrapped.
 
-**The moods are suggestions.** Offer `bright`, `warm`, `night` and `punchy` as starting points, not as the only choices. If the person wants another sound (lo-fi jazz, chiptune, orchestral, anything), write them a style rather than saying it can't be done: start from `music --print-style <nearest mood>`, change it, render WAVs for them to listen to, adjust, then record it with `render --style <file>` (`references/music.md`, "Your own style"; examples in `references/styles/`).
+**The moods are suggestions.** Offer `bright`, `warm`, `night` and `punchy` as starting points; any other sound is welcome. If the person wants one (lo-fi jazz, chiptune, orchestral, anything), write them a style: start from `music --print-style <nearest mood>`, change it, render WAVs for them to listen to, adjust, then record it with `render --style <file>` (`references/music.md`, "Your own style"; examples in `references/styles/`).
 
 ## 8. Hand over
 

@@ -11,11 +11,17 @@
 // It also renders an opener drawn the way an agent draws one (the kit's
 // classes, the theme's colours, bound numbers) and checks it passes the audit.
 //
+// It also writes a five-act stories.json as an agent would (an outlier
+// benchmark and the year-to-date jump, capability-level builds, the eras, a
+// Builder Archetype and the receipt that wears it), renders and audits it,
+// checks a persona carrying a hidden name is refused, and scores its
+// 20-second trailer.
+//
 // It also composes the deck's original music (the `music` command, which needs
 // no ffmpeg) and checks the WAV it writes: header, length and peak.
 //
 //   node scripts/selftest.mjs               run the checks; exit 0 when all pass
-//   node scripts/selftest.mjs --keep <dir>  also leave the run and deck in <dir>
+//   node scripts/selftest.mjs --keep <dir>  also leave the run and both decks in <dir>
 //
 // Every name, email and repository here is invented.
 import assert from "node:assert/strict";
@@ -26,12 +32,15 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { cutPlan, readSlides } from "./code_wrapped.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(HERE, "code_wrapped.mjs");
@@ -156,6 +165,56 @@ function pr(number, title, mergedAt, file, extra = {}) {
   };
 }
 
+const BUSY_SCOPES = {
+  sync: ["offline queue", "background sync", "conflict merge", "sync status"],
+  editor: ["live cursors", "split panes", "inline comments", "outline view"],
+  share: ["share links", "read-only views", "link expiry", "embed cards"],
+};
+/**
+ * A busy public year: merged pull requests on more days each quarter, two on
+ * each day, one in the afternoon and one after 9 pm, with a few months of the
+ * year before. Enough for an outlier benchmark, a year-to-date jump, rising
+ * eras and dual-shift days. [month, days with merges].
+ */
+const BUSY_MONTHS = [
+  ["2025-10", 5],
+  ["2025-11", 5],
+  ["2026-01", 6],
+  ["2026-02", 6],
+  ["2026-03", 6],
+  ["2026-04", 8],
+  ["2026-05", 8],
+  ["2026-06", 8],
+  ["2026-07", 10],
+  ["2026-08", 10],
+  ["2026-09", 10],
+  ["2026-10", 14],
+  ["2026-11", 14],
+];
+function busyYear() {
+  const scopes = Object.entries(BUSY_SCOPES);
+  const out = [];
+  let number = 200;
+  for (const [month, days] of BUSY_MONTHS)
+    for (let d = 1; d <= days; d += 1) {
+      const day = `${month}-${String(d * 2).padStart(2, "0")}`;
+      for (const time of ["14:00", "22:30"]) {
+        const [scope, phrases] = scopes[number % scopes.length];
+        const phrase = phrases[Math.floor(number / 3) % phrases.length];
+        out.push(
+          pr(
+            number,
+            `feat(${scope}): ${phrase}`,
+            `${day}T${time}:00Z`,
+            `src/${scope}/${phrase.replace(/\W+/g, "-")}.js`,
+          ),
+        );
+        number += 1;
+      }
+    }
+  return out;
+}
+
 /** What `gh` would answer for this person, recorded so nothing is fetched. */
 function ghFixture() {
   return {
@@ -194,6 +253,7 @@ function ghFixture() {
           "2026-04-02T14:00:00Z",
           "src/share/links.js",
         ),
+        ...busyYear(),
       ],
       "northwind/ledger": [
         pr(
@@ -301,6 +361,20 @@ export function buildSyntheticDeck(root) {
     dist,
     "--no-sound",
   ]);
+  // The five-act deck an agent writes for this year.
+  const stories = path.join(edition, "stories.json");
+  writeFileSync(stories, JSON.stringify(FIVE_ACT, null, 2));
+  const fiveAct = path.join(root, "five-act");
+  ok([
+    "render",
+    "--stats",
+    stats,
+    "--stories",
+    stories,
+    "--out",
+    fiveAct,
+    "--no-sound",
+  ]);
   return {
     repo,
     run,
@@ -308,8 +382,57 @@ export function buildSyntheticDeck(root) {
     stats,
     html: path.join(dist, "index.html"),
     dist,
+    stories,
+    fiveAct: path.join(fiveAct, "index.html"),
+    fiveActDist: fiveAct,
   };
 }
+
+/**
+ * A five-act stories.json, as an agent writes one for this busy, second-shift
+ * year: Act I's year-to-date jump and its outlier benchmark, Act II's
+ * capabilities, Act III's eras and a setup-and-reveal clue, Act IV's Builder
+ * Archetype and Act V's receipt wearing its badge. b1 is the editor work, b3
+ * the sync work.
+ */
+const FIVE_ACT = {
+  name: "Sam",
+  persona: {
+    label: "The Second Shift",
+    line: "Full speed with your team by day, then back after dark for the boldest builds.",
+    badge: "Top <{{benchmark.top_pct_bound|text}}%",
+  },
+  slides: [
+    { kind: "opener" },
+    { kind: "ytd", lead: "You didn’t just ship more. You shifted gears." },
+    { kind: "benchmark" },
+    {
+      kind: "build",
+      build: "b1",
+      lead: "You made writing together feel live: cursors, panes, comments.",
+    },
+    {
+      kind: "build",
+      build: "b3",
+      lead: "You made every edit survive offline and merge itself back in.",
+    },
+    { kind: "more" },
+    { kind: "eras", lead: "Your year came in chapters." },
+    {
+      kind: "custom",
+      caption: "// act 03 · the second shift",
+      lead: "Your team saw you by day. Then you came back:",
+      number: { stat: "patterns.dual_shift_days" },
+      sentence: "days you merged by day and again after 9 pm.",
+    },
+    {
+      kind: "persona",
+      pills: ["dual-shift {{patterns.dual_shift_days}}d", "{{ytd.pace|x}} YoY"],
+    },
+    { kind: "receipt" },
+  ],
+};
+const FIVE_ACT_KINDS = FIVE_ACT.slides.map((s) => s.kind);
 
 const checks = [];
 const check = (name, fn) => checks.push([name, fn]);
@@ -475,6 +598,154 @@ check("an opener drawn by the agent renders and passes the audit", () => {
   assert.notEqual(bad.status, 0);
   assert.match(bad.stderr, /may not use <script>/);
 });
+
+/** The slides of a rendered deck: [kind, its section's markup]. */
+const sectionsOf = (html) =>
+  [
+    ...html.matchAll(
+      /<section\b[^>]*\bdata-kind="([^"]+)"[\s\S]*?<\/section>/g,
+    ),
+  ].map((m) => [m[1], m[0]]);
+
+check(
+  "the default deck follows the five acts: hook, builds, mirror, receipt",
+  () => {
+    const kinds = sectionsOf(readFileSync(deck.html, "utf8")).map(([k]) => k);
+    const at = (kind) => kinds.indexOf(kind);
+    assert.deepEqual(
+      kinds.slice(0, 3),
+      ["opener", "ytd", "benchmark"],
+      kinds.join(" → "),
+    );
+    assert.ok(at("benchmark") < at("shipped") && at("shipped") < at("build"));
+    assert.ok(kinds.lastIndexOf("build") < at("eras"), "the eras open Act III");
+    assert.equal(kinds.at(-1), "receipt");
+    assert.ok(!kinds.includes("persona"), "a persona needs the agent's words");
+  },
+);
+
+check(
+  "a five-act stories.json renders and passes the audit; the receipt wears the archetype badge",
+  () => {
+    const html = readFileSync(deck.fiveAct, "utf8");
+    const sections = sectionsOf(html);
+    assert.deepEqual(
+      sections.map(([k]) => k),
+      FIVE_ACT_KINDS,
+    );
+    const result = cli([
+      "audit",
+      "--html",
+      deck.fiveAct,
+      "--stats",
+      deck.stats,
+    ]);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const of = (kind) => sections.find(([k]) => k === kind)[1];
+    assert.match(
+      of("persona"),
+      /class="persona-title[^"]*"[^>]*>The Second Shift</,
+    );
+    assert.equal(of("persona").match(/class="persona-pill\b/g)?.length, 2);
+    assert.match(
+      of("benchmark"),
+      /data-stat="benchmark\.top_pct_bound"/,
+      "the outlier bound is bound to the stats",
+    );
+    assert.match(of("eras"), /data-stat="patterns\.eras\./);
+    const receipt = of("receipt");
+    assert.match(
+      receipt,
+      /<div class="ci-persona">[\s\S]*Builder Archetype[\s\S]*The Second Shift/,
+    );
+    assert.match(
+      receipt,
+      /<span class="cp-b" data-persona-field="badge">Top &lt;<span data-stat="benchmark\.top_pct_bound"[^>]*>5<\/span>%<\/span>/,
+      "the badge is the persona's, its number bound",
+    );
+    for (const slide of FIVE_ACT.slides.filter((s) => s.lead))
+      assert.ok(
+        slide.lead.length <= 75,
+        `a lead of ${slide.lead.length} characters`,
+      );
+  },
+);
+
+check(
+  "a persona that names a hidden term is refused by render and by the audit",
+  () => {
+    const stories = path.join(scratch, "leaky-persona-stories.json");
+    writeFileSync(
+      stories,
+      JSON.stringify({
+        ...FIVE_ACT,
+        persona: { ...FIVE_ACT.persona, label: "The Northwind Shift" },
+      }),
+    );
+    const refused = cli([
+      "render",
+      "--stats",
+      deck.stats,
+      "--stories",
+      stories,
+      "--out",
+      path.join(scratch, "leaky-persona-dist"),
+      "--no-sound",
+    ]);
+    assert.notEqual(refused.status, 0, "render refuses the persona");
+    assert.match(refused.stderr, /persona\.label/);
+    assert.ok(
+      !existsSync(path.join(scratch, "leaky-persona-dist", "index.html")),
+    );
+    // Planted after render, into the receipt's banner, the audit stops it.
+    const planted = path.join(scratch, "leaky-receipt.html");
+    writeFileSync(
+      planted,
+      readFileSync(deck.fiveAct, "utf8").replace(
+        '<b data-persona-field="label">The Second Shift</b>',
+        '<b data-persona-field="label">The northwind/ledger Shift</b>',
+      ),
+    );
+    assert.notEqual(
+      readFileSync(planted, "utf8"),
+      readFileSync(deck.fiveAct, "utf8"),
+    );
+    const audit = cli(["audit", "--html", planted, "--stats", deck.stats]);
+    assert.equal(audit.status, 2, `${audit.stdout}\n${audit.stderr}`);
+    assert.ok(`${audit.stdout}${audit.stderr}`.includes("[leak/term]"));
+  },
+);
+
+check(
+  "the five-act deck's 20-second trailer is scored: opener, benchmark, build, eras, persona, receipt",
+  () => {
+    const printed = ok([
+      "music",
+      "--html",
+      deck.fiveAct,
+      "--cut",
+      "short",
+      "--print-score",
+    ]);
+    const slides = readSlides(readFileSync(deck.fiveAct, "utf8"));
+    const plan = cutPlan(slides, "short");
+    assert.deepEqual(
+      plan.picks.map((i) => slides[i].kind),
+      ["opener", "benchmark", "build", "eras", "persona", "receipt"],
+    );
+    assert.ok(plan.durationMs <= 20_000);
+    assert.equal(
+      JSON.parse(printed).sections.length,
+      6,
+      "one section of the score per slide of the trailer",
+    );
+    const wav = path.join(scratch, "five-act-short.wav");
+    ok(["music", "--html", deck.fiveAct, "--cut", "short", "--out", wav]);
+    const bytes = readFileSync(wav);
+    const seconds = bytes.readUInt32LE(40) / 4 / 48000;
+    assert.ok(seconds <= 20.01 && seconds >= 12, `${seconds} s for six slides`);
+  },
+);
 
 // Each planted value must make the audit refuse the deck (exit 2) with the
 // finding that names it: [value, the audit's rule].
@@ -734,13 +1005,16 @@ function main(argv) {
   console.log(
     failed
       ? `\n${failed} of ${checks.length} checks failed.`
-      : `\nAll ${checks.length} checks passed${keep ? `; the deck is ${deck.html}` : ""}.`,
+      : `\nAll ${checks.length} checks passed${keep ? `; the default deck is ${deck.html} and the five-act deck is ${deck.fiveAct}` : ""}.`,
   );
   return failed ? 1 : 0;
 }
 
+// Compared through real paths, so a run through a symlinked folder (a temp
+// folder on macOS) runs the checks instead of silently doing nothing.
 if (
   process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+  existsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 )
   process.exitCode = main(process.argv.slice(2));

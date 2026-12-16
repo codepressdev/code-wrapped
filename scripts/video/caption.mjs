@@ -4,6 +4,8 @@
  * the stats file, so the caption can say nothing the deck does not show.
  */
 
+import { isPersonaSlide } from "./schedule.mjs";
+
 /** X's limit for a standard post, the shortest of the big networks. */
 export const CAPTION_MAX = 280;
 export const ALT_TEXT_MAX = 1000;
@@ -83,21 +85,45 @@ const withoutArt = (html) =>
     "",
   );
 
+const words = (h) => toLines(h, "").join(" ").replace(/^✓\s*/, "");
+
 /**
- * The receipt has no text block: its words are its heading and its rows, each
- * a label and a value ("merged PRs 12").
+ * The receipt's Builder Archetype banner as one line ("Builder Archetype: The
+ * Second Shift (Top <1%)"), or null on a receipt without a persona.
+ */
+function bannerText(html) {
+  const banner =
+    /<div class="ci-persona"><div class="cp-t">([\s\S]*?)<\/div>(?:<span class="cp-b"[^>]*>([\s\S]*?)<\/span>)?<\/div>/.exec(
+      String(html ?? ""),
+    );
+  if (!banner) return null;
+  const head = /<small>([\s\S]*?)<\/small>/.exec(banner[1]);
+  const label = words(banner[1].replace(/<small>[\s\S]*?<\/small>/, ""));
+  if (!label) return null;
+  const badge = banner[2] ? words(banner[2]) : "";
+  const title = head ? words(head[1]) : "";
+  return `${title ? `${title}: ` : ""}${label}${badge ? ` (${badge})` : ""}`;
+}
+
+/**
+ * The receipt has no text block: its words are its Builder Archetype banner,
+ * when it has one, then its heading and its rows, each a label and a value
+ * ("merged PRs 12").
  */
 function receiptText(html) {
   const head = /<div class="ci-h">([\s\S]*?)<\/div>/.exec(html);
   if (!head) return [];
-  const words = (h) => toLines(h, "").join(" ").replace(/^✓\s*/, "");
   const rows = [
     ...html.matchAll(
       /<div class="cr\b[^"]*"[^>]*><span>([\s\S]*?)<\/span><span>([\s\S]*?)<\/span><\/div>/g,
     ),
   ].map((m) => `${words(m[1])} ${words(m[2])}`);
   const title = words(head[1]);
-  return [rows.length ? `${title}: ${rows.join(", ")}` : title];
+  const banner = bannerText(html);
+  return [
+    ...(banner ? [`${banner}.`] : []),
+    rows.length ? `${title}: ${rows.join(", ")}` : title,
+  ];
 }
 
 /** A slide's monospace caption line (`$ wrapped --year 2026`) is decoration, not words for a post. */
@@ -107,10 +133,50 @@ const withoutCaptionLine = (html) =>
 /** The credit line points to the skill; the caption says it once, on its own line. */
 const withoutCredit = (html) => html.replace(new RegExp(CREDIT_SRC, "g"), "");
 
-/** The same words with every tag removed and nothing between them, for the leak scan. */
+/**
+ * The same words with every tag removed and nothing between them, for the
+ * leak scan. A slide whose text block is empty (the receipt) reads as all its
+ * words, the Builder Archetype banner included.
+ */
 export function slideTextJoined(slideHtml) {
-  const block = textBlock(slideHtml);
-  return toLines(block ?? slideHtml, "").join("");
+  const html = String(slideHtml ?? "");
+  const block = textBlock(html);
+  const lines = toLines(block ?? html, "");
+  if (block !== null && !lines.length)
+    lines.push(...toLines(withoutCredit(withoutCaptionLine(html)), ""));
+  return lines.join("");
+}
+
+/**
+ * The persona reveal as one sentence: the persona slide's lead and title
+ * ("Based on your shipping rhythm, you are The Second Shift."), and its line
+ * apart; else an older deck's `$ whoami` slide; else the receipt's banner.
+ */
+function personaReveal(slides) {
+  const slide = slides.find(isPersonaSlide);
+  if (slide) {
+    const block = textBlock(slide.html) ?? "";
+    const title =
+      /<p\b[^>]*\bclass="persona-title\b[^"]*"[^>]*>([\s\S]*?)<\/p>/.exec(
+        block,
+      );
+    if (!title) return { reveal: sentence(slideText(slide.html)), line: "" };
+    const before = toLines(block.slice(0, title.index), "");
+    const after = toLines(block.slice(title.index + title[0].length), "");
+    const name = toLines(title[1], "")
+      .join(" ")
+      .replace(/[.!?…]+$/, "");
+    return {
+      reveal: sentence([...before, name]),
+      line: sentence(after),
+    };
+  }
+  const receipt = [...slides].reverse().find((s) => s.kind === "receipt");
+  const banner = receipt ? bannerText(receipt.html) : null;
+  return {
+    reveal: banner ? sentence([banner.replace(/ \(.*\)$/, "")]) : "",
+    line: "",
+  };
 }
 
 function clipWords(text, max) {
@@ -129,7 +195,9 @@ const sentence = (lines) => {
  * Builds caption.txt from the slides readSlides() found.
  * Returns { text, caption, altText, hashtags, scanText }.
  *
- * The caption is the slides' words, then, when the deck carries the credit,
+ * The caption is the slides' words in trailer order: the opener, the Builder
+ * Archetype reveal, the Act I hook (benchmark, else ytd), the persona's line,
+ * then what shipped and the top build. Then, when the deck carries the credit,
  * the line with its address, then the hashtags, in at most CAPTION_MAX
  * characters. Whole sentences that do not fit are left out; when even the
  * first does not, hashtags go from the end before any words are clipped.
@@ -151,8 +219,16 @@ export function buildCaption(slides, { year = null } = {}) {
   );
   const creditLine = credit ? CREDIT_LINE : "";
 
+  const persona = personaReveal(slides);
+  const personaSlide = slides.find(isPersonaSlide);
+  const hook = sentence(
+    first("benchmark").length ? first("benchmark") : first("ytd"),
+  );
   const parts = [
     opener,
+    persona.reveal,
+    hook,
+    persona.line,
     sentence(first("shipped")),
     sentence(first("build")),
   ].filter(Boolean);
@@ -178,7 +254,11 @@ export function buildCaption(slides, { year = null } = {}) {
 
   const slideSummaries = lines
     .map((l, i) => {
-      const words = sentence(l.lines);
+      // The persona reads as its reveal, then its line, each a sentence.
+      const words =
+        slides[i] === personaSlide && persona.reveal
+          ? [persona.reveal, persona.line].filter(Boolean).join(" ")
+          : sentence(l.lines);
       const shows = /<img\b/i.test(slides[i].html)
         ? " (a screenshot)"
         : /<video\b/i.test(slides[i].html)

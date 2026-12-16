@@ -78,25 +78,69 @@ export function scaleDurations(
   }
 }
 
-/** Picks the short cut: the opener, the top build, the three biggest numbers and the receipt, in deck order. */
+/** The most slides the short cut holds: six at the 2 s floor fit 20 s with room to spare. */
+export const SHORT_CUT_SLIDES = 6;
+/**
+ * The behavioural slides an Act III clue may come from, the sharpest first:
+ * the year's chapters, then the hour, the streak, the week and the agents.
+ */
+const MIRROR_KINDS = ["eras", "hour", "streak", "week", "agents"];
+const CAP_RE = /<p\b[^>]*\bclass="cap\b[^"]*"[^>]*>([\s\S]*?)<\/p>/;
+
+/** A persona reveal: the persona kind, or an older deck's `custom` slide captioned `$ whoami`. */
+export function isPersonaSlide(slide) {
+  if (slide.kind === "persona") return true;
+  if (slide.kind !== "custom") return false;
+  const cap = CAP_RE.exec(String(slide.html ?? ""));
+  return Boolean(cap && /whoami/.test(cap[1].replace(/<[^>]+>/g, "")));
+}
+
+/**
+ * Picks the short cut, a five-act trailer in deck order (at most six slides):
+ * the opener; the Act I hook (benchmark, else ytd, else a custom slide before
+ * the first build, else shipped); the top build; the sharpest behavioural
+ * clue (eras, hour, streak, week, agents, else a custom slide after the
+ * builds); the persona reveal; and the last receipt. A deck without a persona
+ * or a hook fills the free places with its biggest remaining numbers.
+ */
 export function shortCutSlides(slides) {
   const picked = new Set();
+  const free = (s) => s && !picked.has(s.index);
+  const take = (s) => {
+    if (free(s) && picked.size < SHORT_CUT_SLIDES) picked.add(s.index);
+  };
+  const ofKind = (kind) => slides.find((s) => s.kind === kind && free(s));
+
   const opener = slides.find((s) => s.kind === "opener") ?? slides[0];
-  if (opener) picked.add(opener.index);
-  const build = slides.find((s) => s.kind === "build");
-  if (build) picked.add(build.index);
+  const receipt = [...slides].reverse().find((s) => s.kind === "receipt");
+  const persona = slides.find(isPersonaSlide);
+  // The ends and the reveal are held first, so a long deck never loses them.
+  take(opener);
+  take(receipt);
+  take(persona);
+  const firstBuild = slides.find((s) => s.kind === "build")?.index ?? Infinity;
+  const custom = (where) =>
+    slides.find(
+      (s) =>
+        s.kind === "custom" && free(s) && !isPersonaSlide(s) && where(s.index),
+    );
+  take(
+    ofKind("benchmark") ??
+      ofKind("ytd") ??
+      custom((i) => i < firstBuild) ??
+      ofKind("shipped"),
+  );
+  take(ofKind("build"));
+  take(MIRROR_KINDS.map(ofKind).find(Boolean) ?? custom((i) => i > firstBuild));
   const numbers = slides
     .filter(
       (s) =>
         s.number !== null &&
         !["opener", "build", "receipt"].includes(s.kind) &&
-        !picked.has(s.index),
+        free(s),
     )
-    .sort((a, b) => b.number - a.number || a.index - b.index)
-    .slice(0, 3);
-  for (const s of numbers) picked.add(s.index);
-  const receipt = [...slides].reverse().find((s) => s.kind === "receipt");
-  if (receipt) picked.add(receipt.index);
+    .sort((a, b) => b.number - a.number || a.index - b.index);
+  for (const s of numbers) take(s);
   return [...picked].sort((a, b) => a - b);
 }
 

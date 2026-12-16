@@ -2,7 +2,7 @@
 
 > **Mirrored from CodePress.** This repository is a one-way mirror, synced on every upstream change. Issues and pull requests are welcome here: see [CONTRIBUTING.md](./CONTRIBUTING.md).
 
-Code Wrapped is an agent skill that turns your year of commits and merged pull requests into a story you can share: a phone-shaped, tap-through deck of full-bleed slides in one offline `index.html`, plus videos for social apps. **Shipped work comes first**: each thing you built gets its own slide, told as what it lets people do. The numbers (streaks, busiest week, peak hour, languages, agents) come after.
+Code Wrapped is an agent skill that turns your year of commits and merged pull requests into a story you can share: a phone-shaped, tap-through deck of full-bleed slides in one offline `index.html`, plus videos for social apps. The deck tells your year in five acts, the way a good recap keeps you tapping: it opens on the scale of your year, shows the capabilities you built as what they let people do, holds up a mirror to how you work (your eras, your hours, your streaks), reveals your Builder Archetype, and ends on a receipt card made to be posted. Your agent picks the angle, the length and the archetype from what you actually shipped.
 
 <p align="center"><img src="docs/demo.gif" width="320" alt="A short Code Wrapped video: an opener with Sam's 2026 wrapped over a contribution graph that lights up week by week, slides for what was shipped, a languages chart and a shipping receipt."></p>
 
@@ -142,7 +142,7 @@ node scripts/code_wrapped.mjs publish --html wrapped-dist/index.html \
 | `scripts/music/`              | the `music` command: the score, the synthesizer, the WAV  |
 | `scripts/selftest.mjs`        | the self-test                                             |
 | `assets/template.html`        | the deck template                                         |
-| `references/story-catalog.md` | the 16 slide types and how to write each story            |
+| `references/story-catalog.md` | the five-act arc, the slide types and how to write each   |
 | `references/video.md`         | the video outputs in detail                               |
 | `references/music.md`         | composing the original music                              |
 

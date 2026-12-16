@@ -2,45 +2,72 @@
 
 How to turn `deck-stats.json` into a deck people finish and share. Read this before writing `stories.json`.
 
-## The shape of a good deck
+## The 5-Act Self-Discovery Arc
 
-1. **Shipped first.** Open with what the person built: the things people can now use. Charts come after, and each chart slide earns its place with one surprising fact.
-2. **One idea per slide.** A lead line, one big number, one sentence, one visual. If a slide needs two sentences to explain, split it or cut it.
-3. **Say what it does, not what it is.** "You built a way to refund part of an order" beats "Refunds v2 (partial)". Write for the person's friend, who has never seen the codebase.
-4. **Show it working.** A screenshot in a frame, a 6-second clip, or a replay of the terminal or checks beats a drawing. Use drawings only when there is no media, or the media cannot be shown.
-5. **Numbers are bound, never typed.** Every number comes from `deck-stats.json` through `"number": {"stat": ...}` or `{{path|format}}`. The audit fails a deck whose text and data disagree.
-6. **8 to 12 slides.** At most 3 `build` slides; every other shipped build goes in `more`. Drop a chart slide whose fact another slide already tells (a `week` that repeats the `streak`, a `codebases` with one codebase). Fewer if the year was quiet; never pad with weak stats.
-7. **Fit it to the person.** Two builders should not get decks of the same shape. Read the person first (step 4 of `SKILL.md`), then pick the slides, their order and their emphasis that tell _their_ year: see [Fit the deck to the person](#fit-the-deck-to-the-person).
+A good deck works like a recap you keep tapping through to learn more about yourself: each slide answers one question and raises the next. Tell the year in five acts:
+
+| Act | What it does           | The viewer thinks          | Slides it usually holds                                                            |
+| --- | ---------------------- | -------------------------- | ---------------------------------------------------------------------------------- |
+| I   | The opening hook       | "Wait, how much?"          | `opener`, then the hook you inferred: `ytd`, `benchmark` or a `custom` slide       |
+| II  | The capabilities built | "What did all that build?" | `shipped` (optional), 1–3 `build`, `more`, `releases`                              |
+| III | The behavioural mirror | "It knows how I work."     | `eras`, then the sharpest of `hour`, `streak`, `week`, `agents` or a `custom` clue |
+| IV  | The Builder Archetype  | "That's who I am."         | `persona`                                                                          |
+| V   | The trophy             | "I'm posting this."        | `receipt`, wearing the archetype                                                   |
+
+The arc is the shape; you choose what fills it. Read the person first (step 4 of `SKILL.md`) and infer from their activity and what shipped where they genuinely shine: the hook, how many slides each act needs and which clues are sharpest. A focused or quiet year often tells best in 6 to 8 slides; a rich year with several eras in 9 to 11. Two builders should get decks of different shapes.
+
+1. **Open on what stands out.** Act I's hook is the truest flex in their year: a year-to-date jump, a global standing for a true outlier, the depth of a few flagship builds, a pace that kept climbing, a long run of late nights. Pick one; the rest of the deck backs it up.
+2. **Make every slide one they would be proud to share.** No backhanded or weak stats: a global percentile appears only when it is a real outlier (the default deck shows `benchmark` at a bound of 5% or under), and a modest count is told through craft, growth, consistency or creative bursts. Skip any slide whose stat is missing, zero or dull (a 2-day streak, one language).
+3. **One idea per slide.** A lead line, one big number, one sentence, one visual. If a slide needs two sentences to explain, split it or cut it.
+4. **Show capabilities.** Act II tells what a cluster of work made possible (see [Telling a build as a capability](#telling-a-build-as-a-capability)), with a screenshot, a 6-second clip or a replay of it working wherever one is allowed.
+5. **Setup → Reveal.** Each Act III slide leads with a setup and lets the number and sentence land the reveal (see [Writing rules](#writing-rules)).
+6. **Numbers are bound, never typed.** Every number comes from `deck-stats.json` through `"number": {"stat": ...}` or `{{path|format}}`. The audit fails a deck whose text and data disagree.
+7. **At most 3 `build` slides**; every other shipped build goes in `more`. Drop a slide whose fact another slide already tells (a `week` that repeats the `streak`, a `codebases` with one codebase). Never pad.
+
+## Writing rules
+
+- **Leads are tight.** 75 characters at most, about 12 words. Write for the person's friend, who has never seen the codebase: concrete nouns, no jargon, no internal names.
+- **Capabilities, products and unlocks.** A `build` lead names what a cluster of related pull requests made possible, for the people who use it ("You turned refunds into one tap") or for the developers who build on it ("You gave every team a pipeline that checks itself"). A deck with several builds covers both sides when the work has both.
+- **No bug-fix trivia.** A single fix ("fixed a frozen screen", "stopped a crash on resume") is never a slide. Fold it into the capability it served ("You made the app pick up right where you left off") or leave it out.
+- **Setup → Reveal for Act III.** The lead is the setup, a small question or a contrast; the big number and the sentence are the reveal. "Your team saw you by day." → "11 pm is when you merged most." Avoid dashboard headings ("Merges by hour") and "this, not that" constructions.
+- **Positive and true.** Claim only what the data shows, and frame it the way the person would be proud of.
 
 ## Pick the slides that tell this person's story
 
-Every kind there is, listed in a usual order. It is a menu, not a script: a deck uses 8 to 12 of them. The opener comes first, the shipped work right after it, and the receipt last; between them, lead with what is most this person and leave out what is not. Skip any slide whose stat is missing, zero or dull (a 2-day streak, one language), and any whose fact another slide already tells.
+Every kind there is, in the arc's usual order. Pick freely from it: the opener comes first and the receipt last, and between them each act takes what is most this person. Skip any slide whose fact another slide already tells.
 
 Every slide is a developer artifact on one shared system: the theme's dark or light surface with a slow glow in two accent colours, a one-line monospace caption written as a command or a code comment (`$ git tag --list`, `// longest streak`), the big number in a two-stop gradient, then the sentence and the visual. Colours, type and corners come from the person's own product (see [The theme](#the-theme)).
 
-| #   | `kind`         | Story it tells                                                   | Stat it leads with                         | Visual                                                                          |
-| --- | -------------- | ---------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------- |
-| 1   | `opener`       | "Sam's 2026, wrapped." Art you draw for this person.             | year, name                                 | your art (see [The opener](#the-opener)) under the deck's name-and-year card    |
-| 2   | `shipped`      | How many things people can actually use now.                     | `totals.shipped_builds`                    | merged-PR cards dropping in (a "Merged" pill, the build, its PR count)          |
-| 3–5 | `build`        | The top builds, one per slide, each told as a story (see below). | `builds.<id>.pr_count`                     | the media, clip or replay in dark browser chrome with a "▲ Deployed" toast      |
-| 6   | `more`         | "+N more you shipped": smaller wins.                             | shipped builds after the featured ones     | a commit-style log of the chips (or the remaining builds), after any media      |
-| –   | `before-after` | Optional: one build where the change is visible.                 | any bound stat                             | wipe between two screenshots                                                    |
-| 7   | `ytd`          | Year to date against the same date in earlier years.             | `ytd.current`, `ytd.pace`                  | one bar per year, this year lit                                                 |
-| 8   | `releases`     | Releases tagged, and how often.                                  | `totals.releases`, `releases.every_n_days` | tags on a gradient branch, the latest lit (numbered unless every group is full) |
-| 9   | `streak`       | The longest run of days with something merged.                   | `streak.days`                              | a contribution graph of `calendar.daily`, the run glowing                       |
-| 10  | `weekday`      | The shipping day.                                                | `weekday.top_name`                         | a monospace histogram with gradient bars                                        |
-| 11  | `week`         | The biggest week.                                                | `biggest_week.count`                       | a day-by-day merge chart                                                        |
-| 12  | `languages`    | The top language, and the runner-up.                             | `languages.top_share_pct`                  | editor tabs `main.<ext>` and a bar in each language's colour                    |
-| 13  | `hour`         | The peak hour, and how much landed late at night.                | `hours.peak_hour`                          | a 24-hour histogram and "your cron: `0 <hour> * * <day>`"                       |
-| 14  | `agents`       | How much was co-written with an AI agent.                        | `agents.share_pct`                         | `Co-authored-by:` trailers per agent and a split bar                            |
-| 15  | `codebases`    | How many codebases, and where most of it went.                   | `totals.codebases`, `where.top_label`      | a `tree` listing with share meters; metrics-only work is "unnamed"              |
-| 16  | `receipt`      | Everything on one card: the screenshot people post.              | all of the above                           | a CI run for the year: every stat a passing check, ending `exit 0`              |
+| Act | `kind`         | Story it tells                                                                               | Stat it leads with                                                       | Visual                                                                                  |
+| --- | -------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| I   | `opener`       | "Sam's 2026, wrapped." Art you draw for this person.                                         | year, name                                                               | your art (see [The opener](#the-opener)) under the deck's name-and-year card            |
+| I   | `ytd`          | Year to date against the same date in earlier years.                                         | `ytd.current`, `ytd.pace`                                                | one bar per year, this year lit                                                         |
+| I   | `benchmark`    | A true outlier's standing among every GitHub account (an upper bound from GitHub Octoverse). | `benchmark.top_pct_bound`                                                | a track: the average account, the person's count and the bound ("★ Top <1%")            |
+| II  | `shipped`      | How many things people can actually use now.                                                 | `totals.shipped_builds`                                                  | merged-PR cards dropping in (a "Merged" pill, the build, its PR count)                  |
+| II  | `build`        | A top capability, one per slide (see below).                                                 | `builds.<id>.pr_count`                                                   | the media, clip or replay in dark browser chrome with a "▲ Deployed" toast              |
+| II  | `more`         | "+N more you shipped": the other capabilities.                                               | shipped builds after the featured ones                                   | a commit-style log of the chips (or the remaining builds), after any media              |
+| II  | `before-after` | Optional: one build where the change is visible.                                             | any bound stat                                                           | wipe between two screenshots                                                            |
+| II  | `releases`     | Releases tagged, and how often.                                                              | `totals.releases`, `releases.every_n_days`                               | tags on a gradient branch, the latest lit (numbered unless every group is full)         |
+| III | `eras`         | The year in four chapters: a pace that climbed, or the quarter that held the most.           | `patterns.eras.first_to_last_pace` (1.2× or more), else `peak_share_pct` | the four quarters in a 2×2 grid, each with its count and a bar, the peak lit            |
+| III | `streak`       | The longest run of days with something merged.                                               | `streak.days`                                                            | a contribution graph of `calendar.daily`, the run glowing                               |
+| III | `week`         | The biggest week.                                                                            | `biggest_week.count`                                                     | a day-by-day merge chart                                                                |
+| III | `weekday`      | The shipping day.                                                                            | `weekday.top_name`                                                       | a monospace histogram with gradient bars                                                |
+| III | `hour`         | The peak hour, and how much landed late at night.                                            | `hours.peak_hour`                                                        | a 24-hour histogram and "your cron: `0 <hour> * * <day>`"                               |
+| III | `agents`       | How much was co-written with an AI agent.                                                    | `agents.share_pct`                                                       | `Co-authored-by:` trailers per agent and a split bar                                    |
+| III | `languages`    | The top language, and the runner-up.                                                         | `languages.top_share_pct`                                                | editor tabs `main.<ext>` and a bar in each language's colour                            |
+| III | `codebases`    | How many codebases, and where most of it went.                                               | `totals.codebases`, `where.top_label`                                    | a `tree` listing with share meters; metrics-only work is "unnamed"                      |
+| IV  | `persona`      | The Builder Archetype: `stories.json` `persona`'s label, line and proof pills.               | `persona.label`                                                          | an emblem (yours or a sun and moon) over up to 3 bound pills                            |
+| V   | `receipt`      | Everything on one card: the screenshot people post. With a persona, it opens on its banner.  | all of the above                                                         | a CI run for the year: the Builder Archetype banner and badge, passing checks, `exit 0` |
 
 Years in `ytd.not_collected` were never collected (a stats export that starts later). The chart leaves them out, so it draws bars only for the years in `ytd.by_year`. Never call them zero or compare against them: `ytd.previous` and `ytd.pace` are null when last year is one of them.
 
-Use `custom` for anything else (a milestone, a launch). It takes `lead`, `number`, `sentence` and an `html` visual.
+`benchmark` needs `benchmark.top_pct_bound`: `render` refuses the slide when it is null (a year under 10 units). The bound is honest and only errs high, and the slide shows it plainly; ask for it only when it is a flex.
+
+Use `custom` for anything else: an Act I hook on craft or momentum, an Act III plot twist from `patterns.*` (the one quiet night in a long run, the biggest single day), a milestone or a launch. It takes `lead`, `number`, `sentence` and an `html` visual.
 
 Every slide takes an optional `caption`: one line of at most 80 characters, written as a command or a code comment, with numbers bound like any copy (`"caption": "// {{streak.days}} days, no breaks"`). `"caption": null` hides it. Leave it out for the kind's own caption.
+
+The 20-second video is a trailer of these acts: the opener, the Act I hook, the top build, the sharpest Act III clue, the `persona` and the `receipt` (`references/video.md`). A deck that follows the arc gets a trailer that does too.
 
 ## The opener
 
@@ -190,7 +217,7 @@ Each block is the `visual.html` of an opener; its first line names the `title` i
 
 ## Fit the deck to the person
 
-`deck-stats.json` has a `cadence` block, and step 4 of `SKILL.md` turns it into a **persona**: a two- to four-word label ("the night-owl launcher", "the steady weekly shipper") and one sentence. Use that persona to choose the slides. Everything here is a suggestion to adapt, not a rule: mix two personas, swap a slide, or ignore a signal that does not ring true for what they built. Three things never change: **shipped first**, 8 to 12 slides, at most 3 `build` slides.
+`deck-stats.json` has a `cadence` block and a `patterns` block, and step 4 of `SKILL.md` turns them, with what shipped, into a **persona**: a two- to four-word Builder Archetype ("The Second Shift", "The Deep-Craft Architect") and one sentence. Use it to choose the hook, the slides, their order and their emphasis. Everything here is a suggestion to adapt: mix two personas, swap a slide, or ignore a signal that does not ring true for what they built. The arc stays (opener first, receipt last, at most 3 `build` slides); everything inside it is yours to infer.
 
 ### The cadence block
 
@@ -209,102 +236,122 @@ Every field comes from counts the deck already has (days, hours, weekdays, relea
 | `release_rhythm`      | `none`, `occasional` (rarer than monthly), `regular` (about monthly or more) or `frequent` (weekly or more). |
 | `signals`             | Up to 4 tags, strongest first. Hints for you; never show a tag as it is.                                     |
 
-"So far" runs from 1 January to the deck's cutoff. A year of fewer than 10 pull requests (or commits, in a commit-counted deck) has `null` ratios, a `null` gap and trend, and no signals: tell a quiet year by what was built, not by its rhythm. A `null` number cannot be bound, so leave it out of the copy.
+"So far" runs from 1 January to the deck's cutoff. A year of fewer than 10 pull requests (or commits, in a commit-counted deck) has `null` ratios, a `null` gap and trend, and no signals: tell a quiet year by what was built and how carefully. A `null` number cannot be bound, so leave it out of the copy.
+
+### The patterns block
+
+Facts for Act III's clues and for the persona, from the same counts, so they too name nothing. Bind them like any other number: `{{patterns.dual_shift_days}}`, `{{patterns.eras.first_to_last_pace|x}}`, `{{patterns.night_run.quiet_label|text}}`.
+
+| Field             | What it is                                                                                                                                                                                                                                                     |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dual_shift_days` | Days with daytime work (9 am to 6 pm) and a return after 9 pm the same evening.                                                                                                                                                                                |
+| `dual_shift_pct`  | Those days as a share of the active days.                                                                                                                                                                                                                      |
+| `night_run`       | The longest run of late nights (7 days or more, with up to 2 quiet nights inside): `days`, `nights`, `quiet_nights`, `start_label`, `end_label`, and `quiet_label` (the one quiet night of a run of 21 days or more, a plot twist). `null` when there is none. |
+| `biggest_day`     | The single biggest day: `count`, `date`, `label`.                                                                                                                                                                                                              |
+| `focus`           | Craft and depth: `top_builds_share_pct` (the top 3 builds' share of the merged pull requests), `top_build_share_pct`, `avg_units_per_build`, `median_lines_changed`.                                                                                           |
+| `eras`            | The four quarters: `counts`, `shares_pct`, `peak_label`, `peak_count`, `peak_share_pct`, `first_label`, `last_label`, and `first_to_last_pace` (the last begun quarter's pace per day against the first's).                                                    |
+
+Ratios, the night run and the eras' pace are `null` in a year of fewer than 10 units; the counts stay.
 
 ### Signals and the slides they suggest
 
-| Signal            | Set when                                                    | Slides that lead or matter                              | Leave out or shrink                                |
-| ----------------- | ----------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------- |
-| `night-owl`       | 30% or more landed 9 pm to 4 am                             | `hour` right after the builds; an opener drawn at night | `weekday` unless it adds something                 |
-| `early-bird`      | 20% or more landed 5 to 9 am                                | `hour`, told as the morning shift                       | `weekday` unless it adds something                 |
-| `weekend-builder` | 35% or more landed on Saturday or Sunday                    | `weekday` (Saturday or Sunday on top)                   | `week`                                             |
-| `steady`          | something merged in 75% or more of the weeks                | `streak`, then `ytd`                                    | `week`: one big week is not their story            |
-| `sprinter`        | the busiest 4 weeks hold 40% or more of the year            | `week` early, then `releases` or `ytd`                  | `streak` and `weekday`: a rhythm they did not keep |
-| `launcher`        | the 3 biggest builds hold half or more of the pull requests | all 3 `build` slides, a `before-after`, `releases`      | `more` when it has little, most charts             |
-| `release-machine` | a release every 7 days or more often                        | `releases` right after the builds                       | `ytd` when the pace is flat                        |
-| `agent-paired`    | 40% or more co-written with an AI agent                     | `agents`, near the front of the charts                  | nothing: it pairs with any other                   |
-| `polyglot`        | 4 or more languages with at least 10% of the lines each     | `languages`                                             | nothing                                            |
-| `deep-focus`      | one codebase holds 80% or more of the year                  | `build` slides, `streak`                                | `codebases`                                        |
-| `many-projects`   | 6 or more codebases, none with half the year                | `codebases`, `more` with many chips                     | a third `build` slide if they are small            |
+| Signal            | Set when                                                               | Slides that lead or matter                                               | Leave out or shrink                                |
+| ----------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------- |
+| `night-owl`       | 30% or more landed 9 pm to 4 am                                        | `hour` early in Act III; an opener drawn at night                        | `weekday` unless it adds something                 |
+| `early-bird`      | 20% or more landed 5 to 9 am                                           | `hour`, told as the morning shift                                        | `weekday` unless it adds something                 |
+| `weekend-builder` | 35% or more landed on Saturday or Sunday                               | `weekday` (Saturday or Sunday on top)                                    | `week`                                             |
+| `steady`          | something merged in 75% or more of the weeks                           | `streak`, then `ytd`                                                     | `week`: one big week is a different story          |
+| `sprinter`        | the busiest 4 weeks hold 40% or more of the year                       | `week` early in Act III, then `releases` or `ytd`                        | `streak` and `weekday`: a rhythm they did not keep |
+| `launcher`        | the 3 biggest builds hold half or more of the pull requests            | all 3 `build` slides, a `before-after`, `releases`                       | `more` when it has little, most charts             |
+| `release-machine` | a release every 7 days or more often                                   | `releases` right after the builds                                        | `ytd` when the pace is flat                        |
+| `agent-paired`    | 40% or more co-written with an AI agent                                | `agents` in Act III                                                      | nothing: it pairs with any other                   |
+| `polyglot`        | 4 or more languages with at least 10% of the lines each                | `languages`                                                              | nothing                                            |
+| `deep-focus`      | one codebase holds 80% or more of the year                             | `build` slides, `streak`, a craft hook from `patterns.focus`             | `codebases`                                        |
+| `many-projects`   | 6 or more codebases, none with half the year                           | `codebases`, `more` with many chips                                      | a third `build` slide if they are small            |
+| `second-shift`    | daytime work and a return after 9 pm on 25% or more of the active days | a `custom` clue from `patterns.dual_shift_days` or the night run, `hour` | `weekday`                                          |
+| `accelerating`    | the last begun quarter ran at twice the first's pace or more           | `eras` leads Act III; a momentum hook                                    | `week` when one week repeats the climb             |
+| `marathoner`      | a streak of 30 days or more with something landed every day            | `streak` leads Act III                                                   | `weekday`                                          |
 
-With no signals, or ones that do not fit what they built, follow the usual order above and choose by which stats are striking. When two signals pull opposite ways (a `steady` builder whose busiest week is huge), pick the one that is truer to how they talk about their year, or ask them.
+With no signals, or ones that do not fit what they built, follow the arc's usual order and choose by which stats are striking. When two signals pull opposite ways (a `steady` builder whose busiest week is huge), pick the one that is truer to how they talk about their year, or ask them.
 
 ### Three decks for three people
 
-The same rules, three different shapes. The persona is written in the agent's own words; the signals only pointed the way.
+The same arc, three different shapes. Each persona is written in the agent's own words; the stats only pointed the way.
 
-**1 · "The night-owl launcher"** (signals `night-owl`, `weekend-builder`, `launcher`). Line: "You did your best work after dark, and shipped the big ones on weekends."
+**1 · "The Second Shift"**: a high-volume outlier (signals `second-shift`, `accelerating`, `agent-paired`; `benchmark.top_pct_bound` of 1). Line: "Full speed with your team by day, then back after dark for your boldest builds." Badge: `"Top <{{benchmark.top_pct_bound|text}}%"`. 11 slides:
 
-1. `opener`: a crescent moon over their contribution graph, the late hours lit.
-2. `shipped`
-3. `build` ×3: each launch a story, with its strongest media.
-4. `hour`: leads the charts, caption `// {{cadence.late_night_pct|pct}} after dark`.
-5. `weekday`: Saturday on top.
-6. Persona reveal (below).
-7. `releases`
+1. `opener`: a 24-hour clock, the late hours glowing.
+2. `ytd`: lead "You didn’t just ship more. You shifted gears."
+3. `benchmark`: the outlier flex, right after the jump.
+4. `build`: the flagship platform capability, for the developers who build on it.
+5. `build`: the product it made possible, for the people who use it.
+6. `more`: the other capabilities as chips.
+7. `eras`: lead "Your year came in chapters." The pace that climbed is the reveal.
+8. `custom` plot twist: lead "Most nights since {{patterns.night_run.start_label|text}}, you came back.", number `patterns.night_run.nights`, sentence "late nights. The one quiet night? {{patterns.night_run.quiet_label|text}}."
+9. `agents`: lead "How do you keep that pace?"
+10. `persona`, pills `dual-shift {{patterns.dual_shift_days}}d`, `after dark {{hours.after_9pm_pct|pct}}`.
+11. `receipt`
+
+Left out: `shipped` (the builds and `more` tell it), `weekday` and `week` (the eras and the night run tell the rhythm better), `codebases`.
+
+**2 · "The Deep-Craft Architect"**: 35 merged pull requests in the year, most of them in two flagship builds (signals `deep-focus`, `launcher`; no benchmark worth showing, so it is left out). Line: "Few changes, each one load-bearing: you built the parts everything else stands on." Badge: `"{{totals.shipped_builds}} shipped"`. 8 slides:
+
+1. `opener`: their year written as code in their top language.
+2. `custom` hook: lead "Two builds held most of your year.", number `{ "stat": "patterns.focus.top_builds_share_pct", "format": "pct" }`, sentence "of your merged work went into your flagships."
+3. `build`: the first flagship, with its strongest media.
+4. `build`: the second flagship.
+5. `releases`
+6. `streak`: lead "Depth takes patience." The longest run is the reveal.
+7. `persona`, pills chosen from `patterns.focus` and the streak.
 8. `receipt`
 
-Left out: `streak` and `week` (no long runs, and the launches already tell the bursts), `codebases` (one codebase).
+Left out: `benchmark` and `ytd` (volume is a different story from this one), `more` (little to add), `hour`, `weekday`, `codebases`.
 
-**2 · "The steady weekly shipper"** (signals `steady`, `release-machine`). Line: "Something shipped almost every week, and a release followed it out the door."
-
-1. `opener`: the year as a contribution graph, every week lit.
-2. `shipped`
-3. `build` ×2
-4. `more`: their many smaller wins, with the best 5 as chips.
-5. `streak`: leads the charts.
-6. `releases`: "a release every {{releases.every_n_days}} days".
-7. `ytd`
-8. Persona reveal.
-9. `languages`
-10. `receipt`
-
-Left out: `week` (one big week is not their story), `hour`.
-
-**3 · "The two-week sprinter"** (signals `sprinter`, `agent-paired`, `polyglot`). Line: "You build in bursts: most of the year landed in a handful of weeks."
+**3 · "The Midnight Sprinter"**: a compact year of off-hours bursts (signals `sprinter`, `night-owl`). Line: "You build in bursts, and the best of them landed after dark." 7 slides:
 
 1. `opener`: two spikes rising out of a flat line, drawn with `k-grow`.
-2. `shipped`
-3. `build` ×3
-4. `week`: the biggest week, right after the builds.
-5. `agents`
-6. `languages`
-7. Persona reveal.
-8. `codebases`
-9. `receipt`
+2. `build`: the burst's biggest capability.
+3. `more`
+4. `week`: lead "One week, you went all in." The biggest week is the reveal.
+5. `hour`: lead "And when the house went quiet…"
+6. `persona`, with the default emblem and auto pills.
+7. `receipt`
 
-Left out: `streak` and `weekday` (a rhythm they did not keep), `ytd` when the pace says little.
+Left out: `ytd` (a flat pace says little), `streak` and `weekday` (a rhythm they did not keep), `agents`, `languages`.
 
-### The persona reveal slide
+### The persona slide
 
-Optional, and built with the `custom` kind (there is no persona kind). It goes after the shipped and build slides and before the receipt, usually among or after the charts. Show the label as the lead, the line as the sentence, two or three cadence numbers that prove the label as chips, and a small drawing for the persona. The chips are bound: write `{{cadence.late_night_pct|pct}}` in the visual's text and the deck binds it, as it does in copy. Draw with the kit's motion classes (`k-lit`, `k-pulse`, `k-drift`, `k-draw`, `k-pill`, `k-row`, `k-stack`) and colour only with the slide's own variables (`var(--a1)`, `var(--a2)`, `var(--a3)`, `var(--ink)`, `var(--mut)`, `var(--bg)`), so it wears the person's theme. Pick chips whose numbers are not `null`.
+`{ "kind": "persona" }` reveals `stories.json`'s `persona` (step 4 of `SKILL.md`), so `render` refuses it without one. It belongs in Act IV, after the clues it pays off and before the receipt. The slide shows:
 
-This one is for the night-owl launcher. Change the drawing and the chips for the person (a calendar row lit week after week for a steady shipper, two tall bars for a sprinter):
+- its caption, `$ whoami --builder-type`, and the lead "Based on your shipping rhythm, you are" (set `lead` for your own setup);
+- `persona.label` as its title, wrapping over lines when it is long, and `persona.line` under it (a `sentence` replaces the line);
+- an emblem: write `visual.html` (an SVG drawn with the kit's motion classes and the slide's colour variables `var(--a1)`, `var(--a2)`, `var(--a3)`, `var(--ink)`, `var(--mut)`, `var(--bg)`), or leave it out for a sun and a moon in the slide's accents;
+- `pills`: up to 3 short proofs, each at most 28 characters as drawn, with numbers bound (`"dual-shift {{patterns.dual_shift_days}}d"`, `"{{streak.days}}-day streak"`). Leave `pills` out and the deck picks the person's strongest non-null numbers. Pick pills whose numbers are not `null`.
 
 ```persona-slide
 {
-  "kind": "custom",
-  "caption": "$ whoami",
-  "lead": "The night-owl launcher.",
-  "number": null,
-  "sentence": "You did your best work after dark, and shipped the big ones on weekends.",
+  "kind": "persona",
+  "pills": [
+    "after dark {{cadence.late_night_pct|pct}}",
+    "weekends {{cadence.weekend_pct|pct}}"
+  ],
   "visual": {
-    "html": "<div class=\"k-stack\" style=\"width:100%;height:100%;align-items:center;justify-content:center\"><svg viewBox=\"0 0 160 110\" style=\"max-height:60%\"><path class=\"k-pulse\" d=\"M90 22 A34 34 0 1 0 90 88 A40 40 0 0 1 90 22 Z\" fill=\"var(--a1)\"/><circle class=\"k-lit\" style=\"--i:1\" cx=\"26\" cy=\"22\" r=\"3\" fill=\"var(--a2)\"/><circle class=\"k-lit\" style=\"--i:2\" cx=\"136\" cy=\"18\" r=\"2.5\" fill=\"var(--a3)\"/><circle class=\"k-lit\" style=\"--i:3\" cx=\"142\" cy=\"80\" r=\"2\" fill=\"var(--a2)\"/><circle class=\"k-lit\" style=\"--i:4\" cx=\"18\" cy=\"88\" r=\"2.5\" fill=\"var(--a3)\"/></svg><div class=\"k-row\" style=\"flex-wrap:wrap;justify-content:center\"><span class=\"k-pill k-lit\" style=\"--i:2;color:var(--a1)\">after dark {{cadence.late_night_pct|pct}}</span><span class=\"k-pill k-lit\" style=\"--i:3;color:var(--a2)\">weekends {{cadence.weekend_pct|pct}}</span></div></div>"
+    "html": "<svg viewBox=\"0 0 160 110\"><path class=\"k-pulse\" d=\"M90 22 A34 34 0 1 0 90 88 A40 40 0 0 1 90 22 Z\" fill=\"var(--a1)\"/><circle class=\"k-lit\" style=\"--i:1\" cx=\"26\" cy=\"22\" r=\"3\" fill=\"var(--a2)\"/><circle class=\"k-lit\" style=\"--i:2\" cx=\"136\" cy=\"18\" r=\"2.5\" fill=\"var(--a3)\"/></svg>"
   }
 }
 ```
 
-Write the label and the line into `stories.json`'s `persona` too (step 4 of `SKILL.md`); the slide is the same words, shown.
+With a persona, the `receipt` opens on a Builder Archetype banner: the label, and `persona.badge` as its pill (28 characters at most as drawn). Without a badge the banner picks a positive fact itself: a global bound only at 5% or under, else a strong year-over-year or quarter-to-quarter pace, else what shipped. The receipt then keeps its six strongest checks so it fits a short screen. An older deck's `custom` slide captioned `$ whoami` still renders, and the 20-second cut treats it as the reveal.
 
-## Telling a build as a story
+## Telling a build as a capability
 
-## Telling a build as a story
+`deck-stats.json` lists builds `b1`, `b2`… in order of how much went into them. Each is a cluster of related pull requests, with `pr_count`, `span_label` ("March to June"), `track`, and in full groups a `title`, `label` and `releases`.
 
-`deck-stats.json` lists builds `b1`, `b2`… in order of how much went into them. Each has `pr_count`, `span_label` ("March to June"), `track`, and in full groups a `title`, `label` and `releases`.
+Read across the cluster and name what it adds up to: a capability, a product or an unlock. When the titles are thin, sample a few of its merged pull requests or the code they changed in the person's local clone (for a generalized build, `generalization_brief.json`) to understand it, and copy no names, numbers or paths from them. Cover both sides when the work has both: what it lets people do, and what it lets developers build.
 
 For each featured build, write:
 
-- **lead**: "You built …", one sentence about what it lets someone do. Under 110 characters. Concrete nouns, no jargon, no internal names.
+- **lead**: "You built …", "You turned …", "You gave …": one sentence about what it makes possible. 75 characters at most. Concrete nouns, no jargon, no internal names, and never a single bug fix.
 - **number**: the PR count is the default. Something else that is bound and more striking is better, if `deck-stats.json` has it.
 - **sentence**: the context for the number. "pull requests, January to March." is the default.
 - **visual**: pick the strongest that is allowed:
@@ -314,7 +361,7 @@ For each featured build, write:
   4. `replay`: typed terminal lines (`style: "terminal"`) or a checklist ticking green (`style: "checks"`). Good for CLIs, APIs, pipelines and anything with no screen. Write up to 8 short lines (46 characters each) that show the feature doing its job; invent nothing the feature does not do, and keep real names, hosts, IDs and numbers out of them.
   5. Leave it out for a product mock drawn in the theme's colours.
 
-Then read the lead aloud. If it would not make sense to someone outside the team, rewrite it.
+Then read the lead aloud. If it would not make sense to someone outside the team, rewrite it. "You built a way to refund part of an order" tells a stranger far more than "Refunds v2 (partial)".
 
 ### Before → after
 
@@ -327,12 +374,12 @@ Generalized builds have no title in `deck-stats.json`. `generalization_brief.jso
 1. **No names.** No product, project, code name, customer, partner, team, repo, service, feature flag or internal tool. Not even a partial or misspelled one, and not in a visual.
 2. **No identifiers.** No PR or issue numbers, SHAs, branch names, ticket keys, version numbers of private software, hostnames, URLs, file paths, table names or emails.
 3. **No numbers that are not in `deck-stats.json`.** No revenue, user counts, latency figures or dates from the PRs.
-4. **Describe the category, not the instance.** "a way to refund part of an order", not the payment provider. "a dashboard for the support team", not its name. "a faster checkout", not the conversion figure.
+4. **Describe the category and leave the instance unnamed.** Write "a way to refund part of an order" and leave out the payment provider; "a dashboard for the support team" without its name; "a faster checkout" without the conversion figure.
 5. **Keep it true and modest.** Say what was built; do not claim outcomes the data does not show.
-6. **Tracks stay aliased.** Use `{{builds.b1.track|text}}` ("Work", "Track A") rather than naming the group.
+6. **Tracks stay aliased.** Use `{{builds.b1.track|text}}` ("Work", "Track A") wherever the group would be named.
 7. **Media stays frosted** unless the person approved the crisp item by id after looking at it. Never approve on their behalf. Never use work media in a Public edition.
-8. **Replays are fiction about the shape, not a transcript.** Generic commands and messages only.
-9. **When in doubt, cut it.** A shorter deck is fine; a leak is not.
+8. **Replays show the shape of the work as fiction.** Generic commands and messages only.
+9. **When in doubt, cut it.** A shorter deck is always fine, and a leak never is.
 
 The audit catches names, terms, emails, paths, PR numbers, SHAs and unapproved media. It cannot catch a description that gives away a confidential project in plain words. That part is your job.
 
@@ -341,7 +388,7 @@ Metrics-only groups are never described at all: no builds, no media, only their 
 ## Visual craft
 
 - **Contrast.** The renderer keeps the sentence at 4.5:1 and the big number at 3:1 against the surface and every point of its glow, whatever the theme. A slide's own `bg`, `ink` or `text_ink` (6-digit hex) overrides that: keep the ink readable (4.5:1 or better) yourself.
-- **One focal point.** The big number or the visual, not both fighting. Long leads shrink the number automatically; if a slide still feels crowded, shorten the lead.
+- **One focal point.** Let the big number or the visual lead, and keep the other quiet. Long leads shrink the number automatically; if a slide still feels crowded, shorten the lead.
 - **Chips** (on `more`): at most 5, under 28 characters each. Ones that do not fit on a short screen are hidden, so put the best first.
 - **Media.** Prefer screenshots where the feature fills the frame. Crop out chrome and personal data before collecting if you can. Short clips beat long ones.
 - **Captions** on the wall are 2–3 words.
@@ -358,6 +405,10 @@ Before handing the deck over, get a fresh pair of eyes:
    - Does any text overlap, clip, wrap badly or sit on a busy background?
    - Could you guess the company, product or customer from any slide? Which words gave it away?
    - Is any number unclear without context?
+   - Does each slide make you want to see the next one? Where does the curiosity drop: a hook that lands late, a build that reads like a changelog, a chart with no reveal?
+   - Would the builder feel proud sharing every slide, with no backhanded or weak stats? Which slide would they rather hide?
+   - Does the Builder Archetype feel earned by the slides before it?
+   - Is any `build` slide a single bug fix, or any lead over 75 characters?
 3. Fix what it finds: rewrite copy, swap visuals, drop weak slides. Re-render and re-run `audit`.
 4. Repeat once more if the first pass found more than two problems.
 
@@ -365,7 +416,7 @@ Report to the person what the reviewer flagged and what you changed.
 
 ## The theme
 
-The deck wears the brand of what the person built, not ours. `collect` reads each local clone that is not metrics-only for brand tokens (Tailwind theme colours, CSS custom properties and `@theme` blocks, a web manifest's `theme_color`, `<meta name="theme-color">`, a logo's fills, `font-family` declarations). It reads a fixed list of files, each size-capped, and runs nothing. `sanitize` writes what a deck may use to `editions/<name>/brand-candidates.json`, keyed by track id: colours and a type style for full and generalized tracks (a colour names nothing), token names and a logo for full tracks only.
+The deck wears the brand of what the person built. `collect` reads each local clone that is not metrics-only for brand tokens (Tailwind theme colours, CSS custom properties and `@theme` blocks, a web manifest's `theme_color`, `<meta name="theme-color">`, a logo's fills, `font-family` declarations). It reads a fixed list of files, each size-capped, and runs nothing. `sanitize` writes what a deck may use to `editions/<name>/brand-candidates.json`, keyed by track id: colours and a type style for full and generalized tracks (a colour names nothing), token names and a logo for full tracks only.
 
 Read it, then choose a theme in the spirit of their product and write it to `stories.json`:
 
