@@ -9,8 +9,8 @@
  *   collect   gather commits, merged PRs, releases and candidate builds into
  *             <run>/raw_context.json (local only, never embedded in a deck);
  *             with --agent-history, the person's own messages to their agents
- *             into <run>/agent_history.json (local only; helpers in
- *             scripts/agent/)
+ *             and the model behind each agent session into
+ *             <run>/agent_history.json (local only; helpers in scripts/agent/)
  *   sanitize  split into editions and apply each repo's privacy mode:
  *             deck-stats.json + redaction_manifest.json per edition
  *   media     pull screenshots and clips from merged PR descriptions,
@@ -70,10 +70,20 @@ import {
   readAgentHistory,
 } from "./agent/history.mjs";
 import {
+  checkFocusLabel,
   computeFocus,
   FOCUS_FILE,
+  FOCUS_LABEL_MAX,
   FOCUS_MIN_SESSIONS,
 } from "./agent/focus.mjs";
+import {
+  computeModels,
+  leadSeason,
+  MODELS_LEAD_MIN_MONTHS,
+  modelHistory,
+  modelsSummary,
+  PROVIDER_IDS,
+} from "./agent/models.mjs";
 import {
   COVER_AT_MS,
   cutCapMs,
@@ -168,6 +178,20 @@ export {
   FOCUS_MIN_SESSIONS,
   parseFocusSpec,
 } from "./agent/focus.mjs";
+export {
+  computeModels,
+  leadSeason,
+  inOrchestratorWorkspace,
+  LOCAL_MODEL_SOURCES,
+  MODEL_ROLES,
+  MODELS_FOLD_PCT,
+  MODELS_LEAD_MIN_MONTHS,
+  modelHistory,
+  modelsSummary,
+  PROVIDER_IDS,
+  PROVIDER_LABELS,
+  providerForModel,
+} from "./agent/models.mjs";
 export {
   frameList,
   recordCut,
@@ -2919,16 +2943,29 @@ export function collect(options = {}, deps = {}) {
       log(
         `agent history: ${src.source}: ${src.messages} message${src.messages === 1 ? "" : "s"} from ${src.read} file${src.read === 1 ? "" : "s"}${src.duplicates ? `, ${src.duplicates} already counted` : ""}`,
       );
+    const models = modelHistory({
+      transcripts: history.transcripts,
+      lines: history.lines,
+      links: history.links,
+      year,
+      zone,
+    });
+    const mr = models.report;
+    log(
+      `agent models: ${mr.sessions} agent session${mr.sessions === 1 ? "" : "s"} with a model (${mr.from_transcripts} from Claude Code and Codex, ${mr.from_export} from export files)${mr.replaced_by_export ? `, ${mr.replaced_by_export} transcript${mr.replaced_by_export === 1 ? "" : "s"} already counted by an export` : ""}${mr.usage ? `, ${mr.usage} usage line${mr.usage === 1 ? "" : "s"}` : ""}`,
+    );
     writeJson(
       path.join(options.out, AGENT_HISTORY_FILE),
       agentHistoryDocument(history, {
         year,
         timezone,
         generatedAt: now.toISOString(),
+        models,
       }),
     );
-    // Counts only: the words stay in agent_history.json.
+    // Counts only: the words and model ids stay in agent_history.json.
     raw.agent_history = agentHistorySummary(history, year);
+    raw.models = modelsSummary(models);
   }
   writeJson(path.join(options.out, "raw_context.json"), raw);
   // Brand tokens of each local clone the deck may describe; metrics-only
@@ -4491,6 +4528,7 @@ export function sanitize(options = {}) {
       },
       ...computeEditionStats(raw, edition, editionWarnings),
       focus: editionFocus(runDir, dir, raw, edition, { scan, warn }),
+      models: editionModels(dir, raw, edition, { warn }),
     };
     // Self-check: a leak in deck-stats.json is a bug in this script, not in the deck.
     const leaks = collectStrings(stats).flatMap((s) =>
@@ -4599,6 +4637,36 @@ function editionFocus(runDir, dir, raw, edition, { scan, warn }) {
     warn,
     Err: WrappedError,
   });
+}
+
+/**
+ * deck-stats `models` for one edition, from raw_context.json's counts, or
+ * null: without --agent-history, with no agent session that named a model,
+ * or in a public-only edition (agent history reflects private work too).
+ * Providers that the edition's stories.json relabels on a models slide stay
+ * even when small.
+ */
+function editionModels(dir, raw, edition, { warn }) {
+  if (!raw.models || edition.public_only) return null;
+  let named = [];
+  const storiesPath = path.join(dir, "stories.json");
+  if (fs.existsSync(storiesPath)) {
+    try {
+      const stories = JSON.parse(fs.readFileSync(storiesPath, "utf8"));
+      named = (Array.isArray(stories?.slides) ? stories.slides : [])
+        .filter((s) => s?.kind === "models" && s.labels)
+        .flatMap((s) => Object.keys(s.labels))
+        .filter((id) => PROVIDER_IDS.includes(id));
+    } catch {
+      // render reports a broken stories.json; sanitize only reads relabels.
+    }
+  }
+  const models = computeModels(raw.models, { named });
+  if (!models)
+    warn(
+      "collect read your agent history, but no agent session in it named a model, so the deck has no model mix",
+    );
+  return models;
 }
 
 // ------------------------------------------------------------ stat binding
@@ -5589,6 +5657,133 @@ function caresVisual(ctx) {
   return `<div class="bubs">${bubbles.join("")}</div>`;
 }
 
+/** deck-stats `models`, refusing a models slide without it and saying why. */
+function needModels(stats) {
+  const m = stats.models;
+  if (!m || !m.top)
+    throw new WrappedError(
+      `stories.json asks for a models slide, but deck-stats.json has no models for this edition: ${
+        stats.edition?.public_only
+          ? "a public-only edition leaves agent history out, because it reflects private work too"
+          : "collect with --agent-history (Claude Code, Codex, or an export file with session lines), then sanitize again"
+      }; or leave the slide out`,
+    );
+  return m;
+}
+
+/**
+ * A models slide's `labels` ({ "<provider id>": "<label>" }), checked: a
+ * provider deck-stats has, a short label with no digit or brace (every
+ * number on the slide is bound), and nothing the edition hides.
+ */
+function modelRelabels(ctx, slide, i) {
+  const m = needModels(ctx.stats);
+  if (slide.labels === undefined) return {};
+  const where = `Slide ${i + 1}: the models slide's labels`;
+  if (
+    !slide.labels ||
+    typeof slide.labels !== "object" ||
+    Array.isArray(slide.labels)
+  )
+    throw new WrappedError(
+      `${where} are { "<provider id>": "<label>" }, e.g. { "openai": "GPT" }`,
+    );
+  const out = {};
+  for (const [id, value] of Object.entries(slide.labels)) {
+    if (!PROVIDER_IDS.includes(id))
+      throw new WrappedError(
+        `${where} name "${id}", which is not a provider (${PROVIDER_IDS.join(", ")})`,
+      );
+    if (
+      !m.providers.some((p) => p.id === id) &&
+      !(m.tokens?.providers ?? []).some((p) => p.id === id)
+    )
+      throw new WrappedError(
+        `${where} name "${id}", which deck-stats.json models has no row for: none of its sessions were counted, or it was under 0.5% and folded into other. To keep it, put this stories.json in the edition folder and sanitize again`,
+      );
+    const label = typeof value === "string" ? value.trim() : "";
+    if (!label) throw new WrappedError(`${where}: "${id}" needs a label`);
+    if (label.length > FOCUS_LABEL_MAX)
+      throw new WrappedError(
+        `${where}: "${label}" is ${label.length} characters; keep it to ${FOCUS_LABEL_MAX}`,
+      );
+    if (/[\d{}<>]/.test(label))
+      throw new WrappedError(
+        `${where}: "${label}" holds a digit or a bracket; a label is a name, and every number on the slide is bound`,
+      );
+    checkFocusLabel(label, `models "${id}"`, {
+      scan: ctx.scan,
+      Err: WrappedError,
+      file: "stories.json",
+      step: "render",
+    });
+    out[id] = label;
+  }
+  return out;
+}
+
+/** What the footnote calls each kind of session counted. */
+const MODEL_COUNTED_WORDS = {
+  projects: "Orchestrator projects",
+  workers: "worker agents",
+  chats: "web chats",
+  local: "agent sessions on your machines",
+};
+const andList = (items) =>
+  items.length < 2
+    ? (items[0] ?? "")
+    : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+
+/**
+ * models: one stacked column per month with data (the top provider, the
+ * second, then everything else), month initials under them, a pill per
+ * provider with its session count, and a footnote saying what was counted
+ * (and the token split when export usage lines gave one). Heights are drawn,
+ * never written as numbers.
+ */
+function modelsVisual(ctx, relabels) {
+  const m = ctx.stats.models;
+  const label = (id, statPath) =>
+    relabels?.[id]
+      ? `<span class="ml">${escapeHtml(relabels[id])}</span>`
+      : bindSpan(ctx, statPath, "text", { cls: "ml" });
+  const [first, maybeSecond] = m.providers;
+  const second = maybeSecond && maybeSecond.id !== "other" ? maybeSecond : null;
+  const cols = m.by_month
+    .map((row, k) => {
+      const s1 = Math.min(100, row.shares[first.id] ?? 0);
+      const s2 = second ? Math.min(100 - s1, row.shares[second.id] ?? 0) : 0;
+      const s3 = 100 - s1 - s2;
+      return `<div class="mc"><b class="an grow" style="--i:${k}"><i class="m1" style="--h:${s1}%"></i><i class="m2" style="--h:${s2}%"></i><i class="m3" style="--h:${s3}%"></i></b><span>${escapeHtml(row.month_label.slice(0, 1))}</span></div>`;
+    })
+    .join("");
+  const pills = m.providers
+    .map((p, k) => {
+      const tone = k === 0 ? "1" : p.id === second?.id ? "2" : "3";
+      return `<span class="mp t${tone} an pop" style="--i:${k + 1}">${label(p.id, `models.providers.${p.id}.label`)}${bindSpan(ctx, `models.providers.${p.id}.sessions`, "int", { cls: "mn" })}</span>`;
+    })
+    .join("");
+  const counted = m.counted.map((k) => MODEL_COUNTED_WORDS[k]).filter(Boolean);
+  let note = counted.length
+    ? `Sessions you started: ${escapeHtml(andList(counted))}.`
+    : "Counted in agent sessions you started.";
+  if (m.tokens?.providers?.length) {
+    const months =
+      m.tokens.first_label === m.tokens.last_label
+        ? bindSpan(ctx, "models.tokens.first_label", "text")
+        : `${bindSpan(ctx, "models.tokens.first_label", "text")}–${bindSpan(ctx, "models.tokens.last_label", "text")}`;
+    const split = m.tokens.providers
+      .slice(0, 3)
+      .map(
+        (p) =>
+          `${label(p.id, `models.tokens.providers.${p.id}.label`)} ${bindSpan(ctx, `models.tokens.providers.${p.id}.pct`, "pct", { count: false })}`,
+      )
+      .join(", ");
+    note += ` By tokens, ${months}: ${split}.`;
+  }
+  return `<div class="mmix"><div class="mcols" aria-hidden="true">${cols}</div><div class="mpills">${pills}</div><p class="mfn an rise" style="--i:${m.providers.length + 1}">${note}</p></div>`;
+}
+
 /**
  * stack: one bar per layer any pull request touched, the biggest first, each
  * growing in turn (kit stagger `--i`), its share bound. Widths are against
@@ -6341,6 +6536,7 @@ const KIND_MODE = {
   "dual-shift": "dark",
   "night-run": "dark",
   stack: "dark",
+  models: "dark",
   custom: "dark",
 };
 /** Shortens text to at most `max` characters, at a word break, with an ellipsis. */
@@ -6361,6 +6557,7 @@ const BOUND_COPY_KINDS = new Set([
   "focus",
   "deep",
   "cares",
+  "models",
 ]);
 
 /** The noun for a count: one form for exactly 1, the other for anything else. */
@@ -6545,6 +6742,39 @@ function kindDefaults(kind, stats, slide, buildIndex) {
         }`,
       };
     }
+    case "models": {
+      const m = needModels(stats);
+      // A relabel (checked in slideHtml) is the provider's name as written.
+      const relabel = slide.labels ?? {};
+      const name = (id, statPath) =>
+        typeof relabel[id] === "string"
+          ? relabel[id].trim()
+          : `{{${statPath}|text}}`;
+      const families = m.providers.filter((p) => p.id !== "other").length;
+      const run = m.leads
+        .map((l, k) => ({ ...l, k }))
+        .filter(
+          (l) =>
+            l.id !== m.top.id &&
+            l.id !== "other" &&
+            l.months >= MODELS_LEAD_MIN_MONTHS,
+        )
+        .sort((a, b) => b.months - a.months || a.k - b.k)[0];
+      let carried = "";
+      if (run) {
+        const season = leadSeason(run);
+        const span = `{{models.leads.${run.k}.from_name|text}} through {{models.leads.${run.k}.to_name|text}}`;
+        carried = ` ${name(run.id, `models.providers.${run.id}.label`)} carried ${season ? `your ${season}, ${span}` : span}.`;
+      }
+      return {
+        lead:
+          families > 1
+            ? "Your crew ran on more than one model."
+            : "Your crew ran on one model family.",
+        number: { stat: "models.top.pct", format: "pct" },
+        sentence: `of the {{models.sessions}} agent ${countNoun(m.sessions, "session", "sessions")} you started ran on ${name(m.top.id, "models.top.label")}.${carried}`,
+      };
+    }
     case "dual-shift": {
       const n = stats.patterns?.dual_shift_days;
       if (!(typeof n === "number" && n > 0))
@@ -6720,6 +6950,8 @@ function defaultCaption(kind, stats, build) {
       return "// the night shift";
     case "stack":
       return "// git diff --stat {{year|text}}";
+    case "models":
+      return "// model mix {{year|text}}";
     default:
       return "";
   }
@@ -6876,6 +7108,10 @@ function slideHtml(ctx, slide, i, total) {
     throw new WrappedError(
       `Slide ${i + 1}: "pills" are the persona slide's; a ${kind} slide has none`,
     );
+  if (slide.labels !== undefined && kind !== "models")
+    throw new WrappedError(
+      `Slide ${i + 1}: "labels" relabel the models slide's providers; a ${kind} slide has none`,
+    );
   if (slide.rows !== undefined && kind !== "receipt")
     throw new WrappedError(
       `Slide ${i + 1}: "rows" are the receipt's; a ${kind} slide has none`,
@@ -6884,6 +7120,7 @@ function slideHtml(ctx, slide, i, total) {
     throw new WrappedError(
       `Slide ${i + 1}: "trailer" is true (the 20 s cut shows this slide) or false`,
     );
+  const relabels = kind === "models" ? modelRelabels(ctx, slide, i) : null;
   if (kind === "persona" && !ctx.persona)
     throw new WrappedError(
       `Slide ${i + 1}: a persona slide shows stories.json persona: add { "label": "...", "line": "..." }`,
@@ -7012,6 +7249,9 @@ function slideHtml(ctx, slide, i, total) {
       break;
     case "stack":
       vis = stackVisual(ctx);
+      break;
+    case "models":
+      vis = modelsVisual(ctx, relabels);
       break;
     case "persona":
       vis = personaVisual(ctx, slide, i);

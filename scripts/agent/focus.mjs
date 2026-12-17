@@ -127,24 +127,26 @@ export function parseFocusSpec(spec, { Err = Error } = {}) {
 /**
  * Throws when a label would leak: a hit from the edition's scanner (redact
  * terms, hidden repo and org names, emails, paths, PR numbers) or a generic
- * email, path, address or #number.
+ * email, path, address or #number. `file` and `step` name where the label
+ * came from and what to run again (a stories.json relabel goes to render).
  */
 export function checkFocusLabel(
   label,
   where,
-  { scan = null, Err = Error } = {},
+  { scan = null, Err = Error, file = FOCUS_FILE, step = "sanitize" } = {},
 ) {
-  const hits = scan ? scan(label, { where: "focus.json" }) : [];
+  const stop = (message) => {
+    throw new Err(`${file}: ${message}`);
+  };
+  const hits = scan ? scan(label, { where: file }) : [];
   if (hits.length)
-    fail(
-      Err,
-      `the ${where} label "${label}" names something this edition hides (${hits[0].detail}: "${hits[0].match}"). Write a generic label, then sanitize again`,
+    stop(
+      `the ${where} label "${label}" names something this edition hides (${hits[0].detail}: "${hits[0].match}"). Write a generic label, then ${step} again`,
     );
   for (const [re, what] of LABEL_LEAKS)
     if (re.test(label))
-      fail(
-        Err,
-        `the ${where} label "${label}" holds ${what}. Write a generic label, then sanitize again`,
+      stop(
+        `the ${where} label "${label}" holds ${what}. Write a generic label, then ${step} again`,
       );
 }
 

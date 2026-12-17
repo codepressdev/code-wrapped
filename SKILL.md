@@ -105,7 +105,14 @@ With agents writing much of the code, what someone chose to work on says more th
 }
 ```
 
-A line without `type` is a message. Lines of other types (`session`, `usage`) are left for other readers. A line that is not version 1, or a message with no `at`, `session` or `text`, is skipped.
+A line without `type` is a message. A line that is not version 1, or a message with no `at`, `session` or `text`, is skipped. Two more types feed the model mix:
+
+```json
+{"v": 1, "type": "session", "at": "2026-03-04T10:14:00Z", "session": "<opaque id>", "source": "<where>", "role": "lead", "provider": "claude", "model": "claude-opus-5-5"}
+{"v": 1, "type": "usage", "month": "2026-10", "provider": "claude", "tokens": 1250000, "events": 42}
+```
+
+`role` is `lead` (an Orchestrator project), `worker` (a worker agent) or `chat` (a web chat); `provider` is one of `claude`, `openai`, `gemini`, `kimi`, `muse`, `grok`, `open-weight`, `local`, `other`. Session lines dedupe on `session` + `role` + `model`, usage lines on `month` + `provider`.
 
 ```bash
 node "$W" collect --out ./wrapped-run --year 2026 --gh … \
@@ -114,12 +121,14 @@ node "$W" collect --out ./wrapped-run --year 2026 --gh … \
 
 Only the words the person typed are kept: no tool results, meta or system notices, turns a harness wrote (task notifications, hook feedback, image attachments), command wrappers or resumed-session summaries, and nothing that looks like a machine brief (starting "You are", over 4,000 characters, or a known platform notice). Identical text counts once within a session, and once across sources when two sources saw the same message. `collect` writes `agent_history.json` in the run folder, and `raw_context.json` gets counts only (`agent_history: {messages, sessions, first, last, by_week}`).
 
-**`agent_history.json` is local only**, like `raw_context.json`: it holds the person's own words. Never paste it into chat, a deck, a commit or an issue. `render` never reads it. `audit`, `video` and `publish` refuse a deck or video folder that holds it (or `focus.json`).
+The same flag reads the **model mix**: one row per agent session with its month, provider, model id and role, from Claude Code (the model of the session's first assistant turn), Codex (the turn context's model) and export `session` lines. An export counts each of its sessions once, so a local transcript gives way to it when it has the same session id, when it shares a typed message of five or more words with an export session on the same provider, or when it ran in an Orchestrator checkout or worktree (an `orchestrator-checkouts` or `orchestrator-worktrees` folder) within 30 minutes after an export lead or worker session line on the same provider whose source is not a cloud one (a cloud source's leads and workers ran on no machine of yours). Any other transcript counts on its own. These are matches, not proof: a session that matches none of them counts twice, and a session of your own in an Orchestrator folder that starts in such a window gives way to that line. Export `usage` lines add an optional token mix (Gemini and Muse have none; their sessions still count). The measure is sessions, never spend. The rows and their model ids stay in `agent_history.json`; `raw_context.json` gets `models: {sessions_by_month_provider, tokens_by_month_provider, counted}`, counts only. `sanitize` turns them into `deck-stats.json` `models` (provider ids, labels and shares, no model id) for the `models` slide; `references/story-catalog.md`, "The model mix", has the provider table, the fields and the copy rules.
+
+**`agent_history.json` is local only**, like `raw_context.json`: it holds the person's own words and the model behind each session. Never paste it into chat, a deck, a commit or an issue. `render` never reads it. `audit`, `video` and `publish` refuse a deck or video folder that holds it (or `focus.json`).
 
 Then, in this order:
 
 1. Read `agent_history.json` (a sample across the year, not only the latest) and write `<run>/focus.json`: up to 8 `themes`, the `deep` one, and up to 5 `cares`, each with a generic label and the regexes that find it. `references/story-catalog.md`, "Focus, deep and cares", has the format and the rules: cluster by the kind of problem, generic labels, no client or person names.
-2. Run `sanitize`. It counts each theme and care into `deck-stats.json` `focus` (sessions, messages, the deep theme's weekly bars and streak, the cares' counts), leaves out any seen in fewer than 3 sessions with a warning, and stops on a label that leaks, naming it. A public-only edition gets `focus: null`.
+2. Run `sanitize`. It counts each theme and care into `deck-stats.json` `focus` (sessions, messages, the deep theme's weekly bars and streak, the cares' counts), leaves out any seen in fewer than 3 sessions with a warning, and stops on a label that leaks, naming it. It also writes `models`, the model mix. A public-only edition gets `focus: null` and `models: null`.
 
 If `focus.coverage.first_label` starts late in the year, the history here is not the whole year: ask for the person's other sources and add them before rendering. Never caveat the slides with a start date.
 
@@ -196,7 +205,7 @@ Read `references/story-catalog.md` before writing. It has the five-act arc, the 
 
 1. **Act I, the opening hook.** The opener you draw, then the hook you inferred in step 4: the year-to-date jump (`ytd`), the global standing (`benchmark`, outliers only), or a `custom` slide on craft, focus or momentum.
 2. **Act II, the capabilities built.** One to three `build` slides, each a capability, product or unlock synthesized from a cluster of related pull requests, then `more` for the rest (`shipped` may lead into them).
-3. **Act III, the behavioural mirror.** Two or three clues about how they work: `eras`, then the sharpest of `hour`, `dual-shift` (the days with a day shift and a night shift), `night-run` (the longest run of late nights), `streak`, `week`, `agents`, `focus`, `deep`, `cares` or a `custom` plot twist built from `patterns.*`. With an agent history, prefer `focus`, `deep` and `cares` over code-style slides (`languages`). Write each as **Setup → Reveal**: the lead sets up a question, the number and sentence answer it ("Your team saw you by day." → "11 pm is when you merged most.").
+3. **Act III, the behavioural mirror.** Two or three clues about how they work: `eras`, then the sharpest of `hour`, `dual-shift` (the days with a day shift and a night shift), `night-run` (the longest run of late nights), `streak`, `week`, `agents`, `stack`, `models` (the model mix, right after `stack`), `focus`, `deep`, `cares` or a `custom` plot twist built from `patterns.*`. With an agent history, prefer `focus`, `deep`, `cares` and `models` over code-style slides (`languages`). Write each as **Setup → Reveal**: the lead sets up a question, the number and sentence answer it ("Your team saw you by day." → "11 pm is when you merged most.").
 4. **Act IV, the Builder Archetype.** The `persona` slide pays off the clues: your label as its title, your line under it, two or three bound proof `pills`.
 5. **Act V, the trophy.** The `receipt`, which wears the archetype and your badge in its banner, ready to screenshot and post.
 

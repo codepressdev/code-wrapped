@@ -254,14 +254,30 @@ export declare const PLATFORM_NOTICE_PREFIXES: readonly string[];
 export declare const LOCAL_ONLY_FILES: readonly string[];
 /** Why a message is not the person's own words ("brief", "notice", "empty"), or null. */
 export declare function machineTextReason(text: string): string | null;
+/** The model behind one local session: its first assistant turn's (Claude Code) or turn context's (Codex). */
+export interface SessionModel {
+  model: string;
+  at: string;
+  session: string;
+  /** The folder the session ran in, or null; kept in memory only. */
+  cwd: string | null;
+}
 export declare function parseClaudeCodeSession(
   text: string,
   options?: { session?: string | null },
-): { messages: AgentMessage[]; skipped: AgentSkipped };
+): {
+  messages: AgentMessage[];
+  skipped: AgentSkipped;
+  model: SessionModel | null;
+};
 export declare function parseCodexSession(
   text: string,
   options?: { session?: string | null },
-): { messages: AgentMessage[]; skipped: AgentSkipped };
+): {
+  messages: AgentMessage[];
+  skipped: AgentSkipped;
+  model: SessionModel | null;
+};
 /** Every v1 record of an export file, with its type (a missing one is "message"). */
 export declare function exportRecords(text: string): {
   records: Array<Record<string, unknown> & { type: string }>;
@@ -270,7 +286,13 @@ export declare function exportRecords(text: string): {
 export declare function parseAgentHistoryExport(
   text: string,
   options?: { source?: string },
-): { messages: AgentMessage[]; skipped: number; other: Record<string, number> };
+): {
+  messages: AgentMessage[];
+  skipped: number;
+  other: Record<string, number>;
+  /** The lines of other types (session, usage), for their readers. */
+  lines: Array<Record<string, unknown> & { type: string }>;
+};
 export declare function agentHomes(options?: {
   env?: Record<string, string | undefined>;
   home?: string;
@@ -297,6 +319,12 @@ export interface AgentHistorySource {
 export interface AgentHistory {
   messages: AgentHistoryMessage[];
   sources: AgentHistorySource[];
+  /** Each local transcript's model, unfiltered by year. */
+  transcripts: Array<SessionModel & { source: string }>;
+  /** Every export line of another type than message, unfiltered. */
+  lines: Array<Record<string, unknown> & { type: string }>;
+  /** Pairs of session ids from two sources that share a typed message. */
+  links: Array<[string, string]>;
 }
 export declare function readAgentHistory(options: {
   year: number;
@@ -329,11 +357,132 @@ export interface AgentHistoryDocument {
   sources: AgentHistorySource[];
   summary: AgentHistorySummary;
   messages: AgentHistoryMessage[];
+  /** One row per agent session with its model id, and the usage lines. */
+  models: { sessions: ModelSessionRow[]; usage: ModelUsageRow[] };
 }
 export declare function agentHistoryDocument(
   history: AgentHistory,
-  options: { year: number; timezone: string; generatedAt: string },
+  options: {
+    year: number;
+    timezone: string;
+    generatedAt: string;
+    models?: ModelHistory | null;
+  },
 ): AgentHistoryDocument;
+
+/** The model mix (agent/models.mjs). */
+export type ProviderId =
+  | "claude"
+  | "openai"
+  | "gemini"
+  | "kimi"
+  | "muse"
+  | "grok"
+  | "open-weight"
+  | "local"
+  | "other";
+export type ModelRole = "lead" | "worker" | "chat";
+export declare const PROVIDER_IDS: readonly ProviderId[];
+export declare const PROVIDER_LABELS: Readonly<Record<ProviderId, string>>;
+export declare const MODEL_ROLES: readonly ModelRole[];
+export declare const MODELS_FOLD_PCT: number;
+export declare const MODELS_LEAD_MIN_MONTHS: number;
+export declare const LOCAL_MODEL_SOURCES: readonly string[];
+/** Whether a folder is one the CodePress App runs Orchestrator leads and workers in. */
+export declare function inOrchestratorWorkspace(
+  cwd: string | null | undefined,
+): boolean;
+/** The provider for a model id, in step with the CodePress App export's providerForModel. */
+export declare function providerForModel(model: string): ProviderId;
+/** One agent session, local only: it holds the model id. */
+export interface ModelSessionRow {
+  month: string;
+  session: string;
+  source: string;
+  role: ModelRole;
+  provider: ProviderId;
+  model: string;
+}
+export interface ModelUsageRow {
+  month: string;
+  provider: ProviderId;
+  tokens: number;
+  events: number;
+}
+export interface ModelHistory {
+  sessions: ModelSessionRow[];
+  usage: ModelUsageRow[];
+  report: {
+    sessions: number;
+    usage: number;
+    from_export: number;
+    from_transcripts: number;
+    replaced_by_export: number;
+    duplicates: number;
+    outside_year: number;
+    malformed: number;
+  };
+}
+export declare function modelHistory(options: {
+  transcripts?: Array<SessionModel & { source: string }>;
+  lines?: Array<Record<string, unknown> & { type: string }>;
+  links?: Array<[string, string]>;
+  year: number;
+  zone: (iso: string) => ZonedParts | null;
+}): ModelHistory;
+export type ModelCounted = "projects" | "workers" | "chats" | "local";
+/** raw_context.json `models`: counts only. */
+export interface RawModels {
+  sessions_by_month_provider: Record<
+    string,
+    Partial<Record<ProviderId, number>>
+  >;
+  tokens_by_month_provider: Record<
+    string,
+    Partial<Record<ProviderId, number>>
+  > | null;
+  counted: ModelCounted[];
+}
+export declare function modelsSummary(models: ModelHistory): RawModels;
+export interface DeckModelsLead {
+  id: ProviderId;
+  label: string;
+  months: number;
+  from_label: string;
+  to_label: string;
+  from_name: string;
+  to_name: string;
+}
+/** deck-stats `models`: provider ids, labels and counts, never a model id. */
+export interface DeckModels {
+  measure: "sessions";
+  sessions: number;
+  counted: ModelCounted[];
+  providers: Array<{
+    id: ProviderId;
+    label: string;
+    sessions: number;
+    pct: number;
+  }>;
+  top: { id: ProviderId; label: string; pct: number };
+  by_month: Array<{
+    month_label: string;
+    total: number;
+    shares: Partial<Record<ProviderId, number>>;
+  }>;
+  leads: DeckModelsLead[];
+  tokens: {
+    providers: Array<{ id: ProviderId; label: string; pct: number }>;
+    first_label: string;
+    last_label: string;
+  } | null;
+}
+export declare function computeModels(
+  summary: RawModels | null | undefined,
+  options?: { named?: string[] },
+): DeckModels | null;
+/** The season a run of months spans whole ("summer", "spring", "autumn"), or null. */
+export declare function leadSeason(lead: DeckModelsLead): string | null;
 
 /** focus.json, written by the agent from agent_history.json. */
 export interface FocusEntrySpec {
@@ -365,6 +514,9 @@ export declare function checkFocusLabel(
       | ((text: string, options?: { where?: string }) => AuditFinding[])
       | null;
     Err?: new (message: string) => Error;
+    /** Where the label came from (default focus.json) and what to run again. */
+    file?: string;
+    step?: string;
   },
 ): void;
 export interface DeckFocusTheme {
@@ -449,6 +601,8 @@ export interface RawContext {
   contributions: RawContributions | null;
   /** Counts only, when collect ran with --agent-history; the words stay in agent_history.json. */
   agent_history?: AgentHistorySummary;
+  /** Counts only, when collect ran with --agent-history; model ids stay in agent_history.json. */
+  models?: RawModels;
   builds: RawBuild[];
 }
 
@@ -574,6 +728,11 @@ export interface DeckStats {
   contributions: DeckContributions | null;
   /** From agent_history.json and focus.json; null without them and in a public-only edition. */
   focus: DeckFocus | null;
+  /**
+   * The model mix, or null: without --agent-history, with no session that
+   * named a model, or in a public-only edition.
+   */
+  models: DeckModels | null;
   /**
    * The stack split, or null: fewer than STACK_MIN_PRS merged pull requests,
    * or fewer than STACK_MIN_COVERAGE_PCT% of them, had file paths.
@@ -851,6 +1010,8 @@ export interface StorySlide {
   title?: OpenerTitleSpot;
   /** persona only: up to 3 short proof chips, numbers bound as {{path|format}}. */
   pills?: string[];
+  /** models only: a provider's label on this slide, e.g. { "openai": "GPT" }; leak-checked. */
+  labels?: Partial<Record<ProviderId, string>>;
   /** receipt only: the rows it shows, in order, by id (RECEIPT_ROW_IDS), at most RECEIPT_PERSONA_ROWS. */
   rows?: string[];
   /** true puts the slide in the 20 s trailer, with the opener, the persona and the receipt. */

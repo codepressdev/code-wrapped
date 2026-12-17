@@ -2495,6 +2495,103 @@
         font-weight: 700;
       }
 
+      /* models: the model mix. One full column per month with data (the top
+         provider at the foot, the second above it, everything else on
+         top), month initials under them, a pill per provider and the
+         measure. Type follows --u; a short visual area shortens the
+         columns, never the type. */
+      .mmix {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        gap: min(calc(var(--u) * 2.6), 2.2cqh);
+        font-size: calc(var(--u) * 3.1);
+      }
+      .mcols {
+        flex: 0 1 calc(var(--u) * 34);
+        min-height: 3.2em;
+        display: flex;
+        align-items: stretch;
+        gap: 1.6%;
+      }
+      .mc {
+        flex: 1 1 0;
+        min-width: 0;
+        max-width: calc(var(--u) * 7.4);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.4em;
+        font-size: 0.8em;
+        color: var(--mut);
+      }
+      .mc b {
+        flex: 1 1 0;
+        min-height: 0;
+        width: 100%;
+        display: flex;
+        flex-direction: column-reverse;
+        border-radius: calc(0.3em * var(--rad, 1));
+        overflow: hidden;
+        background: var(--line);
+      }
+      .mc b i {
+        flex: none;
+        height: var(--h);
+      }
+      .mc .m1 {
+        background: var(--a1);
+      }
+      .mc .m2 {
+        background: var(--a2);
+      }
+      .mc .m3 {
+        background: var(--a3);
+      }
+      .mc span {
+        line-height: 1;
+      }
+      .mpills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: min(0.5em, 1.2cqh) 0.5em;
+      }
+      .mp {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 0.45em;
+        padding: min(0.4em, 1cqh) 0.8em;
+        border: 1px solid var(--line);
+        border-radius: 1em;
+        background: color-mix(in srgb, var(--c, var(--a1)) 30%, var(--pnl));
+        color: var(--ink);
+        font-weight: 700;
+        white-space: nowrap;
+      }
+      .mp.t1 {
+        --c: var(--a1);
+      }
+      .mp.t2 {
+        --c: var(--a2);
+      }
+      .mp.t3 {
+        --c: var(--a3);
+      }
+      .mp .mn {
+        font-family: var(--font-mono);
+        font-size: 0.85em;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .mfn {
+        font-size: max(11px, calc(var(--u) * 2.7));
+        line-height: 1.35;
+        color: var(--mut);
+        text-wrap: pretty;
+      }
+
       /* languages: editor tabs and a language bar */
       .langs {
         display: flex;

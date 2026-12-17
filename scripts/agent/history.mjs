@@ -93,19 +93,44 @@ function tally(skipped, reason) {
 /**
  * One Claude Code session file. Keeps user turns of plain text: no tool
  * results, no `isMeta`, no sidechain (a subagent's prompt), no compact
- * summary, no system reminder or command wrapper.
+ * summary, no system reminder or command wrapper. `model` is the model of
+ * the session's first assistant turn ({ model, at, session, cwd }), or null;
+ * `cwd` (the folder it ran in, or null) never leaves this machine's memory.
  */
 export function parseClaudeCodeSession(text, { session = null } = {}) {
   const messages = [];
   const skipped = {};
+  let model = null;
   for (const line of String(text ?? "").split(/\r?\n/)) {
-    // Cheap pre-filter: assistant turns and tool output dwarf the rest.
-    if (!line.includes('"user"')) continue;
+    // Cheap pre-filter: assistant turns and tool output dwarf the rest, so
+    // only the first assistant turn is parsed, for its model.
+    const wantModel = model === null && line.includes('"assistant"');
+    if (!wantModel && !line.includes('"user"')) continue;
     let row;
     try {
       row = JSON.parse(line);
     } catch {
       tally(skipped, "malformed");
+      continue;
+    }
+    if (row?.type === "assistant") {
+      const id = row.message?.model;
+      // "<synthetic>" marks a turn the harness wrote, not a model's.
+      if (
+        model === null &&
+        !row.isSidechain &&
+        typeof id === "string" &&
+        id.trim() &&
+        id !== "<synthetic>" &&
+        isIso(row.timestamp) &&
+        (row.sessionId ?? session)
+      )
+        model = {
+          model: id.trim(),
+          at: row.timestamp,
+          session: String(row.sessionId ?? session),
+          cwd: typeof row.cwd === "string" ? row.cwd : null,
+        };
       continue;
     }
     if (row?.type !== "user" || row.message?.role !== "user") continue;
@@ -157,7 +182,7 @@ export function parseClaudeCodeSession(text, { session = null } = {}) {
       text: words,
     });
   }
-  return { messages, skipped };
+  return { messages, skipped, model };
 }
 
 const CODEX_WRAPPERS = [
@@ -171,12 +196,16 @@ const CODEX_WRAPPERS = [
  * ({timestamp, type, payload}) or the early one (a header line, then bare
  * items). The person's words are the `user_message` events when the file
  * has them, else the user `message` items without the harness's wrappers.
+ * `model` is the first turn context's model ({ model, at, session, cwd }), or
+ * null.
  */
 export function parseCodexSession(text, { session = null } = {}) {
   const rows = jsonLines(text);
   const skipped = {};
   let id = session;
   let started = null;
+  let cwd = null;
+  let turn = null;
   const events = [];
   const items = [];
   for (const row of rows) {
@@ -189,6 +218,7 @@ export function parseCodexSession(text, { session = null } = {}) {
     if (row.type === "session_meta") {
       id = payload.id ?? id;
       started = payload.timestamp ?? row.timestamp ?? started;
+      if (typeof payload.cwd === "string") cwd = payload.cwd;
       continue;
     }
     if (!row.type && row.id && row.timestamp && !row.role) {
@@ -197,6 +227,16 @@ export function parseCodexSession(text, { session = null } = {}) {
       continue;
     }
     const at = row.timestamp ?? null;
+    if (
+      row.type === "turn_context" &&
+      turn === null &&
+      typeof payload.model === "string" &&
+      payload.model.trim()
+    ) {
+      turn = { model: payload.model.trim(), at };
+      if (cwd === null && typeof payload.cwd === "string") cwd = payload.cwd;
+      continue;
+    }
     if (row.type === "event_msg" && payload.type === "user_message") {
       events.push({ at, text: String(payload.message ?? "") });
       continue;
@@ -225,7 +265,12 @@ export function parseCodexSession(text, { session = null } = {}) {
     }
     messages.push({ at, session: String(id), source: "codex", text: words });
   }
-  return { messages, skipped };
+  const turnAt = turn?.at ?? started;
+  const model =
+    turn && id && isIso(turnAt)
+      ? { model: turn.model, at: turnAt, session: String(id), cwd }
+      : null;
+  return { messages, skipped, model };
 }
 
 /**
@@ -247,19 +292,22 @@ export function exportRecords(text) {
 }
 
 /**
- * An export file's messages: { messages, skipped, other }. `skipped` counts
- * malformed lines only (not JSON, not v1, a message with no `at`, `session`
- * or `text`); `other` counts lines of other types by type. `source` is the
+ * An export file's messages: { messages, skipped, other, lines }. `skipped`
+ * counts malformed lines only (not JSON, not v1, a message with no `at`,
+ * `session` or `text`); `other` counts lines of other types by type, and
+ * `lines` holds them for their readers (agent/models.mjs). `source` is the
  * line's own, else the option's.
  */
 export function parseAgentHistoryExport(text, { source = "export" } = {}) {
   const { records, skipped: bad } = exportRecords(text);
   let skipped = bad;
   const other = {};
+  const lines = [];
   const messages = [];
   for (const r of records) {
     if (r.type !== "message") {
       other[r.type] = (other[r.type] ?? 0) + 1;
+      lines.push(r);
       continue;
     }
     if (
@@ -279,7 +327,7 @@ export function parseAgentHistoryExport(text, { source = "export" } = {}) {
       text: r.text.trim(),
     });
   }
-  return { messages, skipped, other };
+  return { messages, skipped, other, lines };
 }
 
 /** The default homes, honouring CLAUDE_CONFIG_DIR and CODEX_HOME. */
@@ -339,6 +387,12 @@ export function codexFiles(codexHome, { notBefore = 0 } = {}) {
 const normalize = (text) => text.replace(/\s+/g, " ").trim().toLowerCase();
 /** Two copies of one message seen by two sources land this close together. */
 const CROSS_SOURCE_MS = 2 * 60 * 1000;
+/**
+ * A message ties two sessions together (`links`) only when it has at least
+ * this many words: "continue" or "commit and push" typed into two sessions
+ * at once says nothing about them being one.
+ */
+export const LINK_MIN_WORDS = 5;
 
 /** Monday-start week of the year; week 0 holds January 1. */
 export function weekOfYear(year, date) {
@@ -354,6 +408,11 @@ export function weekOfYear(year, date) {
  * Reads every source and merges the year's messages into one history.
  * `zone` maps an ISO time to local parts ({year, date}). `claude` and `codex`
  * are the homes to read (null skips one), `files` the export files.
+ * Alongside the messages it keeps, unfiltered, each transcript's model
+ * ({ at, session, source, model, cwd }), each export's non-message lines,
+ * and `links`: pairs of session ids from two sources that share a message
+ * of LINK_MIN_WORDS or more words within two minutes, so one session seen
+ * twice can count once. All of it is for agent/models.mjs, so no file is read twice.
  */
 export function readAgentHistory({
   year,
@@ -390,6 +449,9 @@ export function readAgentHistory({
     });
 
   const kept = [];
+  const transcripts = [];
+  const lines = [];
+  const links = [];
   const seenInSession = new Set();
   const seenText = new Map();
   const sources = [];
@@ -414,6 +476,9 @@ export function readAgentHistory({
       }
       report.read += 1;
       const parsed = origin.parse(text, file);
+      if (parsed.model)
+        transcripts.push({ ...parsed.model, source: origin.source });
+      if (parsed.lines) lines.push(...parsed.lines);
       const skipped = parsed.skipped;
       if (typeof skipped === "number") {
         if (skipped)
@@ -442,15 +507,21 @@ export function readAgentHistory({
         const inSession = `${m.session}\u0000${key}`;
         const t = new Date(m.at).getTime();
         const twins = seenText.get(key) ?? [];
+        const twin = twins.find(
+          (x) => x.o !== o && Math.abs(x.t - t) <= CROSS_SOURCE_MS,
+        );
         if (
-          seenInSession.has(inSession) ||
-          twins.some((x) => x.o !== o && Math.abs(x.t - t) <= CROSS_SOURCE_MS)
-        ) {
+          twin &&
+          twin.session !== m.session &&
+          key.split(" ").length >= LINK_MIN_WORDS
+        )
+          links.push([twin.session, m.session]);
+        if (seenInSession.has(inSession) || twin) {
           report.duplicates += 1;
           continue;
         }
         seenInSession.add(inSession);
-        twins.push({ o, t });
+        twins.push({ o, t, session: m.session });
         seenText.set(key, twins);
         kept.push({ ...m, date: local.date });
         report.messages += 1;
@@ -461,7 +532,7 @@ export function readAgentHistory({
   kept.sort(
     (a, b) => a.at.localeCompare(b.at) || a.session.localeCompare(b.session),
   );
-  return { messages: kept, sources };
+  return { messages: kept, sources, transcripts, lines, links };
 }
 
 /** Counts only, for raw_context.json: {messages, sessions, first, last, by_week}. */
@@ -482,19 +553,28 @@ export function agentHistorySummary(history, year) {
   };
 }
 
-/** The agent_history.json document. */
-export function agentHistoryDocument(history, { year, timezone, generatedAt }) {
+/**
+ * The agent_history.json document. `models` (from agent/models.mjs) holds
+ * one row per agent session with its model id, and the usage lines.
+ */
+export function agentHistoryDocument(
+  history,
+  { year, timezone, generatedAt, models = null },
+) {
   return {
     schema_version: AGENT_HISTORY_VERSION,
     kind: AGENT_HISTORY_KIND,
     local_only: true,
     about:
-      "The person's own messages to their coding agents this year. Read it to write focus.json; never copy a message, name or number from here into a deck, a commit or a chat.",
+      "The person's own messages to their coding agents this year, and the model behind each agent session. Read it to write focus.json; never copy a message, name, model id or number from here into a deck, a commit or a chat.",
     year,
     timezone,
     generated_at: generatedAt,
     sources: history.sources,
     summary: agentHistorySummary(history, year),
     messages: history.messages,
+    models: models
+      ? { sessions: models.sessions, usage: models.usage }
+      : { sessions: [], usage: [] },
   };
 }
