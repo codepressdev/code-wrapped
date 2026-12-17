@@ -603,6 +603,8 @@ export interface MediaItem {
   bytes: number;
   file: string;
   mime: string;
+  /** "local": the person's own file from `media --add`; absent for GitHub media. */
+  source?: "local";
 }
 
 export interface MediaManifest {
@@ -625,6 +627,10 @@ export interface StoryVisual {
   media?: string;
   device?: "browser" | "phone";
   html?: string;
+  /**
+   * replay: the window's title. A build slide's frame: its own title (at
+   * most 48 characters, leak-checked) in place of the build's name.
+   */
   title?: string;
   lines?: string[];
   style?: "terminal" | "checks";
@@ -1135,6 +1141,12 @@ export declare function extractMediaUrls(
 export declare function sniffMedia(
   buf: Buffer,
 ): { kind: "image" | "clip"; ext: string } | null;
+/** File types `media --add` takes, by extension: "image" or "clip". */
+export declare const LOCAL_MEDIA_TYPES: Readonly<
+  Record<string, "image" | "clip">
+>;
+/** The most characters a build slide's own frame title may draw. */
+export declare const FRAME_TITLE_MAX: number;
 export declare function media(
   options: CliOptions,
   deps?: Deps,

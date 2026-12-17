@@ -102,6 +102,14 @@ node "$W" media --run-dir ./wrapped-run --approve b2-1,b4-1
 
 Only approve after they have looked at the crisp image and said it shows nothing confidential (customer names, internal URLs, dashboards with real numbers). Work media is never used in a Public edition.
 
+**Their own screenshot or clip.** When a build's best picture is not in a pull request (the app as it looks today, a screen they captured), add the file to that build:
+
+```bash
+node "$W" media --run-dir ./wrapped-run --add b9=./shot.png
+```
+
+It takes png, jpg, webp, gif, mp4, webm or mov up to 25 MB, becomes the build's next id (`b9-4`), shows on the contact sheet, and follows the same rules: crisp in a full group, frosted in a generalized group until the person approves its id with `--approve`, refused for a metrics-only build, never in a Public edition from private work. Later `media` runs keep it and its approval; adding the same file with new bytes keeps the id and drops the approval, so they look again. The manifests record its sha256, never the file's path. `media` refuses a missing file, an unknown build, another type or a file over the cap, and writes nothing.
+
 If ffmpeg is missing, `media` says so and skips. The deck still renders, with product mocks drawn in the theme's colours, and still passes audit. Tell the person how to install it (`brew install ffmpeg`, `sudo apt install ffmpeg`, or `winget install ffmpeg`) if they want real screenshots.
 
 ## 4. Read the person
@@ -234,6 +242,7 @@ Rules the renderer enforces:
 - Any slot you leave out gets sensible default copy, so `{ "kind": "weekday" }` is a complete slide.
 - The opener's art: kit classes and `x-…` names only, colours only from `--k-…` variables, no scripts, styles, SMIL, links or `url()` outside the art, at most 40 KB. `render` names anything it refuses.
 - `visual.type`: `frame` (browser or `"device": "phone"`), `scan` (frame with a check sweep and a PASS stamp), `clip`, `replay` (`style: "terminal"` or `"checks"`, up to 8 lines), `html` (inline SVG only, no scripts, links or external URLs), or leave it out for a product mock drawn in the theme's colours.
+- `visual.title` on a build slide replaces the browser frame's title (the build's name, or "Something new in Work" for a generalized build): 48 characters at most. `render` refuses one that names anything the edition hides, and the audit checks it.
 - `caption` is the slide's one-line command or code comment (80 characters at most, numbers bound); `null` hides it.
 - Per-slide colours are optional 6-digit hex in `bg`, `ink`, `text_ink`; the theme covers the rest.
 

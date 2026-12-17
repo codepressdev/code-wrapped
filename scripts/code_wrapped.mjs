@@ -5063,11 +5063,38 @@ function replayVisual(ctx, v, extra = "") {
     )}<div class="caret" style="--i:${lines.length}"></div></div>${extra}</div>`;
 }
 
+/** The most characters a build slide's own frame title may draw. */
+export const FRAME_TITLE_MAX = 48;
+
+/**
+ * A build slide's `visual.title`, as the browser frame draws it in place of
+ * the build's name; null when the slide sets none. Refuses copy that is
+ * empty, too long to draw or that names something this edition hides.
+ */
+function frameTitle(ctx, v, slideNo) {
+  if (v.title === undefined || v.type === "replay") return null;
+  const where = `Slide ${slideNo + 1}: visual.title`;
+  const shown =
+    typeof v.title === "string" ? v.title.replace(/\s+/g, " ").trim() : "";
+  if (!shown) throw new WrappedError(`${where} must be a short line of text`);
+  const length = [...shown].length;
+  if (length > FRAME_TITLE_MAX)
+    throw new WrappedError(
+      `${where} is ${length} characters; the frame draws at most ${FRAME_TITLE_MAX}`,
+    );
+  const leak = ctx.scan?.(shown, { where: "visual.title" })[0];
+  if (leak)
+    throw new WrappedError(
+      `${where} shows "${leak.match}", which this edition hides`,
+    );
+  return shown;
+}
+
 /** build: the real screenshot, clip or replay in dark browser chrome, with a deploy toast. */
-function buildVisual(ctx, slide, index, build) {
+function buildVisual(ctx, slide, index, build, slideNo = index) {
   const v = slide.visual ?? {};
   const type = v.type ?? (v.html ? "html" : "drawing");
-  const title = build ? buildName(build) : "";
+  const title = frameTitle(ctx, v, slideNo) ?? (build ? buildName(build) : "");
   if (type === "html")
     return `<div class="custom">${validateVisualHtml(v.html)}</div>`;
   if (type === "replay") return replayVisual(ctx, v, DEPLOYED);
@@ -6438,7 +6465,7 @@ function slideHtml(ctx, slide, i, total) {
       vis = shippedVisual(ctx);
       break;
     case "build":
-      vis = buildVisual(ctx, slide, ctx.buildCount, build);
+      vis = buildVisual(ctx, slide, ctx.buildCount, build, i);
       ctx.buildCount += 1;
       break;
     case "more":
@@ -8093,10 +8120,111 @@ function contactSheet(candidates) {
         c.kind === "clip"
           ? `<video src="${src}" muted loop autoplay playsinline></video>`
           : `<img src="${src}" alt="">`;
-      return `<figure>${el}<figcaption><b>${escapeHtml(c.id)}</b> · build ${escapeHtml(c.build)} · ${escapeHtml(c.repo_visibility)} · ${escapeHtml(c.build_title)}</figcaption></figure>`;
+      const local = c.source === "local" ? " · added locally" : "";
+      return `<figure>${el}<figcaption><b>${escapeHtml(c.id)}</b> · build ${escapeHtml(c.build)} · ${escapeHtml(c.repo_visibility)}${local} · ${escapeHtml(c.build_title)}</figcaption></figure>`;
     })
     .join("\n");
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Code Wrapped media (local only)</title><style>body{font:14px system-ui,sans-serif;background:#111;color:#eee;margin:24px}main{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}figure{margin:0;background:#1c1c1c;border-radius:10px;overflow:hidden}img,video{width:100%;display:block;background:#000}figcaption{padding:8px 10px}</style></head><body><h1>Media candidates</h1><p>Local only. Private images are frosted in generalized decks unless you approve their ids with <code>media --approve</code>.</p><main>${cards}</main></body></html>\n`;
+}
+
+/** File types `media --add` takes, by extension, and what each must hold. */
+export const LOCAL_MEDIA_TYPES = Object.freeze({
+  png: "image",
+  jpg: "image",
+  jpeg: "image",
+  webp: "image",
+  gif: "image",
+  mp4: "clip",
+  webm: "clip",
+  mov: "clip",
+});
+
+/** Where a run keeps what `media --add` brought in: ids, shas and approvals, never a path. */
+const ADDED_MEDIA_FILE = "added.json";
+
+/** `--add b2=./shot.png,b5=clip.mp4` (repeatable) as [{ build, file }]. */
+function parseAddSpecs(value) {
+  const list = Array.isArray(value) ? value : value ? [value] : [];
+  const specs = [];
+  for (const entry of list)
+    for (const part of String(entry).split(/,(?=\s*[\w.-]+\s*=)/)) {
+      const text = part.trim();
+      if (!text) continue;
+      const eq = text.indexOf("=");
+      const build = eq > 0 ? text.slice(0, eq).trim() : "";
+      const file = eq > 0 ? text.slice(eq + 1).trim() : "";
+      if (!build || !file)
+        throw new WrappedError(
+          `media --add must look like <build>=<file>, got "${text}"`,
+        );
+      specs.push({ build, file });
+    }
+  return specs;
+}
+
+/**
+ * Checks every `--add` before anything is written: the build exists and can
+ * show media, the file is there, is a supported image or clip, and is under
+ * the per-file cap. Throws on the first problem, naming it.
+ */
+function checkAdds(specs, raw, repoById) {
+  const types = Object.keys(LOCAL_MEDIA_TYPES).join(", ");
+  return specs.map(({ build: id, file }) => {
+    const where = `media --add ${id}=${file}`;
+    const build = raw.builds.find((b) => b.id === id);
+    if (!build) {
+      const ids = raw.builds.map((b) => b.id);
+      throw new WrappedError(
+        `${where}: there is no build "${id}" in this run${ids.length ? `; builds are ${ids[0]} to ${ids[ids.length - 1]}` : ""}`,
+      );
+    }
+    const repo = repoById.get(build.repo);
+    if (repo?.privacy === "metrics-only")
+      throw new WrappedError(
+        `${where}: build ${id} is in a metrics-only group, so no deck shows media for it`,
+      );
+    const resolved = path.resolve(file);
+    let stat;
+    try {
+      stat = fs.statSync(resolved);
+    } catch {
+      throw new WrappedError(`${where}: no such file`);
+    }
+    if (!stat.isFile()) throw new WrappedError(`${where}: not a file`);
+    const ext = path.extname(resolved).slice(1).toLowerCase();
+    const kind = LOCAL_MEDIA_TYPES[ext];
+    if (!kind)
+      throw new WrappedError(
+        `${where}: ${ext ? `.${ext}` : "a file without an extension"} is not a supported type; add ${types}`,
+      );
+    if (stat.size > MEDIA_MAX_BYTES)
+      throw new WrappedError(
+        `${where}: the file is ${(stat.size / 1048576).toFixed(1)} MB, over the ${Math.round(MEDIA_MAX_BYTES / 1048576)} MB cap for one file`,
+      );
+    const buf = fs.readFileSync(resolved);
+    const sniff = sniffMedia(buf);
+    if (!sniff || sniff.kind !== kind)
+      throw new WrappedError(
+        `${where}: the file does not hold the ${kind} its .${ext} name says`,
+      );
+    return {
+      build,
+      repo,
+      buf,
+      sniff,
+      sha: sha256(buf),
+      real: fs.realpathSync(resolved),
+    };
+  });
+}
+
+function readAddedMedia(file) {
+  if (!fs.existsSync(file)) return { salt: null, items: [] };
+  const record = readJson(file);
+  return {
+    salt: typeof record.salt === "string" ? record.salt : null,
+    items: Array.isArray(record.items) ? record.items : [],
+  };
 }
 
 /**
@@ -8104,6 +8232,11 @@ function contactSheet(candidates) {
  * writes media/raw/, media/contact-sheet.html and, per edition,
  * media-manifest.json with crisp or frosted copies. Without ffmpeg it
  * reports the skip and writes empty manifests, so decks use drawn visuals.
+ *
+ * `--add b2=./shot.png` brings in the person's own screenshot or clip as the
+ * build's next id, through the same treatment as GitHub media. The run keeps
+ * it (media/added.json and its copy in media/raw/) for later runs, with its
+ * approval, while its bytes are unchanged; no manifest records its path.
  */
 export async function media(options = {}, deps = {}) {
   const runDir = options["run-dir"] ?? options.runDir;
@@ -8122,8 +8255,15 @@ export async function media(options = {}, deps = {}) {
     : [];
   if (!editionSlugs.length)
     throw new WrappedError("Run sanitize before media: no editions found");
+  const repoById = new Map(raw.repos.map((r) => [r.id, r]));
+  // Every --add is checked before anything is written.
+  const adds = checkAdds(parseAddSpecs(options.add), raw, repoById);
   const ffmpeg =
     deps.ffmpegPath !== undefined ? deps.ffmpegPath : findOnPath("ffmpeg");
+  if (adds.length && !ffmpeg)
+    throw new WrappedError(
+      "media --add needs ffmpeg to resize and frost the file, and it was not found on PATH. Install ffmpeg and rerun.",
+    );
   const runFfmpeg = deps.runFfmpeg ?? ((args) => runBinary(ffmpeg, args));
   const writeManifest = (slug, items, extra = {}) =>
     writeJson(path.join(editionsDir, slug, "media-manifest.json"), {
@@ -8148,8 +8288,35 @@ export async function media(options = {}, deps = {}) {
     sourceFromOptions(options, deps) ??
     createGhCliSource(deps.runGh, { log: deps.log, ...deps.ghRetry });
   const rawDir = ensureDir(path.join(runDir, "media", "raw"));
-  const repoById = new Map(raw.repos.map((r) => [r.id, r]));
   const candidates = [];
+  const addedPath = path.join(runDir, "media", ADDED_MEDIA_FILE);
+  const added = readAddedMedia(addedPath);
+  const salt = added.salt ?? crypto.randomBytes(16).toString("hex");
+  // Which build an item was added to: a rerun of collect can renumber builds,
+  // and an item must never move to another build (or another repo's rules).
+  const buildKey = (build) =>
+    sha256(`${salt}\0${build.repo}\0${build.title ?? ""}`);
+  // Items added before: kept while their copy in media/raw/ is unchanged.
+  const kept = [];
+  for (const item of added.items) {
+    const build = raw.builds.find((b) => b.id === item.build);
+    if (!build || buildKey(build) !== item.build_key) {
+      log(
+        `media: build ${item.build} is not the build ${item.id} was added to (collect ran again), so it is dropped; add the file again`,
+      );
+      continue;
+    }
+    const file = path.join(rawDir, `${item.id}.${item.ext}`);
+    const buf = fs.existsSync(file) ? fs.readFileSync(file) : null;
+    if (!buf || sha256(buf) !== item.original_sha256) {
+      log(
+        `media: the added ${item.kind ?? "file"} ${item.id} is missing or changed in media/raw, so it is dropped; add the file again`,
+      );
+      continue;
+    }
+    kept.push({ ...item });
+  }
+  const taken = new Set(kept.map((item) => item.id));
   for (const build of raw.builds.slice(0, 16)) {
     const repo = repoById.get(build.repo);
     if (!repo || repo.slug.startsWith("local/")) continue;
@@ -8202,7 +8369,10 @@ export async function media(options = {}, deps = {}) {
         continue;
       }
       k += 1;
-      const id = `${build.id}-${k}`;
+      let n = k;
+      while (taken.has(`${build.id}-${n}`)) n += 1;
+      const id = `${build.id}-${n}`;
+      taken.add(id);
       const rawFile = path.join(rawDir, `${id}.${sniff.ext}`);
       fs.writeFileSync(rawFile, buf);
       candidates.push({
@@ -8218,13 +8388,102 @@ export async function media(options = {}, deps = {}) {
       });
     }
   }
+  // This run's --add: the same file again for the same build is the same
+  // item; new bytes replace its copy and drop its approval.
+  for (const a of adds) {
+    const key = sha256(`${salt}\0${a.build.id}\0${a.real}`);
+    const same = kept.find(
+      (item) =>
+        item.key === key ||
+        (item.build === a.build.id && item.original_sha256 === a.sha),
+    );
+    if (same?.original_sha256 === a.sha) {
+      log(`media: that file is already ${same.id} on build ${a.build.id}`);
+      continue;
+    }
+    let item = same;
+    if (item) {
+      fs.rmSync(path.join(rawDir, `${item.id}.${item.ext}`), { force: true });
+      log(
+        `media: ${item.id} has new bytes, so its approval is dropped until you approve it again`,
+      );
+    } else {
+      let n = 1;
+      const ids = [...taken].filter((id) => id.startsWith(`${a.build.id}-`));
+      for (const id of ids)
+        n = Math.max(n, Number(id.slice(a.build.id.length + 1)) + 1 || n);
+      item = {
+        id: `${a.build.id}-${n}`,
+        build: a.build.id,
+        build_key: buildKey(a.build),
+        key,
+      };
+      taken.add(item.id);
+      kept.push(item);
+    }
+    Object.assign(item, {
+      kind: a.sniff.kind,
+      ext: a.sniff.ext,
+      original_sha256: a.sha,
+      approved_sha256: null,
+    });
+    fs.writeFileSync(path.join(rawDir, `${item.id}.${item.ext}`), a.buf);
+    log(
+      `media: added ${item.id} to build ${a.build.id}${a.repo?.privacy === "generalized" ? `; generalized decks frost it until you rerun media with --approve ${item.id}` : ""}`,
+    );
+  }
+  for (const item of kept) {
+    if (approve.has(item.id)) item.approved_sha256 = item.original_sha256;
+    const build = raw.builds.find((b) => b.id === item.build);
+    const repo = repoById.get(build?.repo);
+    if (!build || !repo) continue;
+    candidates.push({
+      id: item.id,
+      build: item.build,
+      build_title: build.title,
+      repo: repo.id,
+      repo_visibility: repo.visibility,
+      kind: item.kind,
+      raw_file: path.join(rawDir, `${item.id}.${item.ext}`),
+      original_sha256: item.original_sha256,
+      demo: false,
+      source: "local",
+      approved: item.approved_sha256 === item.original_sha256,
+    });
+  }
+  if (adds.length || added.items.length)
+    writeJson(addedPath, {
+      schema_version: SCHEMA_VERSION,
+      salt,
+      items: kept.map(
+        ({
+          id,
+          build,
+          build_key,
+          key,
+          kind,
+          ext,
+          original_sha256,
+          approved_sha256,
+        }) => ({
+          id,
+          build,
+          build_key,
+          key,
+          kind,
+          ext,
+          original_sha256,
+          approved_sha256: approved_sha256 ?? null,
+        }),
+      ),
+    });
   fs.writeFileSync(
     path.join(runDir, "media", "contact-sheet.html"),
     contactSheet(candidates),
   );
   writeJson(
     path.join(runDir, "media", "candidates.json"),
-    candidates.map(({ raw_file: f, ...c }) => ({
+    candidates.map(({ raw_file: f, approved: _a, ...c }) => ({
       ...c,
       file: path.relative(path.join(runDir, "media"), f),
     })),
@@ -8285,7 +8544,7 @@ export async function media(options = {}, deps = {}) {
       const repo = plan.repos[c.repo];
       if (!repo || repo.privacy === "metrics-only") continue;
       if (plan.public_only && c.repo_visibility !== "public") continue;
-      const approved = approve.has(c.id);
+      const approved = approve.has(c.id) || c.approved === true;
       const frosted = repo.privacy === "generalized" && !approved;
       const done = process1(c, frosted);
       if (!done) continue;
@@ -8305,6 +8564,7 @@ export async function media(options = {}, deps = {}) {
         bytes: bytes.length,
         file: `media/${file}`,
         mime: done.mime,
+        ...(c.source ? { source: c.source } : {}),
       });
     }
     writeManifest(slug, items);
@@ -9628,7 +9888,7 @@ const BOOLEAN_FLAGS = new Set([
   "new",
   "new-music",
 ]);
-const REPEATABLE = new Set(["group", "layer"]);
+const REPEATABLE = new Set(["group", "layer", "add"]);
 
 export function parseArgs(argv) {
   const positional = [];
@@ -9665,6 +9925,7 @@ export const USAGE = `code_wrapped.mjs <command> [options]
             [--redact-terms a,b] [--layer '<glob>=<layer>']...
   sanitize  --run-dir <dir> [--split-by-group]
   media     --run-dir <dir> [--max-per-build 3] [--approve id,id] [--gh-fixture f.json | --stats-export f.json]
+            [--add build=file[,build=file]]...   (your own png, jpg, webp, gif, mp4, webm or mov)
   render    --stats <deck-stats.json> --out <dist> [--stories stories.json] [--name N] [--year YYYY] [--no-sound] [--no-credit]
             [--mood m | --style style.json] [--seed n | --new-music]
   audit     --html <index.html> --stats <deck-stats.json> [--manifest m.json] [--json]

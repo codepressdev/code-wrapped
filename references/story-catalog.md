@@ -383,6 +383,14 @@ For each featured build, write:
   3. `scan`: a screenshot swept by a check line and stamped PASS. Good for anything about tests, checks or reliability.
   4. `replay`: typed terminal lines (`style: "terminal"`) or a checklist ticking green (`style: "checks"`). Good for CLIs, APIs, pipelines and anything with no screen. Write up to 8 short lines (46 characters each) that show the feature doing its job; invent nothing the feature does not do, and keep real names, hosts, IDs and numbers out of them.
   5. Leave it out for a product mock drawn in the theme's colours.
+- **visual.title** (optional): what the browser frame's title bar says, 48 characters at most. A generalized build's frame says "Something new in Work" by default; a short title that names the capability ("Your AI lead", "Refund drafts") reads better. It follows the same rules as the lead: no names, identifiers or numbers. `render` refuses a hidden name or term in it.
+
+**Showing the capability itself.** A screenshot of the person's app often says more than any pull request's demo:
+
+- Prefer the app as it is today. If the feature still ships, a current screenshot shows what it became, not its first draft.
+- Crop to the feature, so it fills the frame and leaves out navigation, other tabs, personal data and anything confidential.
+- Add it with `media --add <build>=<file>` (see the media step in `SKILL.md`). In a generalized group it stays frosted until the person looks at it crisp and approves its id.
+- Give the frame a title that names the capability.
 
 Then read the lead aloud. If it would not make sense to someone outside the team, rewrite it. "You built a way to refund part of an order" tells a stranger far more than "Refunds v2 (partial)".
 

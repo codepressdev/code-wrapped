@@ -1,6 +1,6 @@
 # Code Wrapped stats export, version 1
 
-`collect --stats-export <file>` builds the whole Wrapped from one JSON file that a GitHub stats store already holds, instead of asking GitHub again. It makes no GitHub call while collecting. Only `media` reaches GitHub, to fetch a featured build's screenshots and clips.
+`collect --stats-export <file>` builds the whole Wrapped from one JSON file that a GitHub stats store already holds, instead of asking GitHub again. It makes no GitHub call while collecting. Only `media` reaches GitHub, to fetch a featured build's screenshots and clips. Screenshots or clips from this machine come in with `media --add <build>=<file>` instead, and reach no one.
 
 A tool that keeps your GitHub stats writes the file: `export_github_stats_for_wrapped {year, path}`, where it is available. Anything else may write one too, as long as it follows this format.
 
