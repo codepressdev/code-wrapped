@@ -67,6 +67,19 @@ import {
   readSlides,
 } from "./video/schedule.mjs";
 import {
+  parseLayerSpec,
+  prLayers,
+  compileLayerRules,
+  STACK_KIND_LEADS,
+  STACK_LABELS,
+  STACK_LAYERS,
+  STACK_MIN_COVERAGE_PCT,
+  STACK_MIN_PRS,
+  STACK_NOUNS,
+  STACK_SECOND_MIN_PCT,
+  stackOf,
+} from "./stack.mjs";
+import {
   accentFill,
   collectBrandCandidates,
   contrastRatio,
@@ -130,6 +143,19 @@ export {
   slideTimeAt,
 } from "./video/schedule.mjs";
 
+export {
+  layerGlob,
+  layerOf,
+  parseLayerSpec,
+  prLayers,
+  STACK_FULL_MIN_PCT,
+  STACK_LAYERS,
+  STACK_MIN_COVERAGE_PCT,
+  STACK_MIN_PRS,
+  STACK_RULES,
+  STACK_SECOND_MIN_PCT,
+  stackOf,
+} from "./stack.mjs";
 export {
   accentFill,
   collectBrandCandidates,
@@ -2474,6 +2500,20 @@ export function collect(options = {}, deps = {}) {
         ? [options.group]
         : []
   ).map(parseGroupSpec);
+  const layerRules = (
+    Array.isArray(options.layer)
+      ? options.layer
+      : options.layer
+        ? [options.layer]
+        : []
+  ).map((spec) => {
+    const rule = parseLayerSpec(spec);
+    if (!rule)
+      throw new WrappedError(
+        `--layer must look like '<glob>=<layer>' with a layer of ${STACK_LAYERS.join(", ")}, got "${spec}"`,
+      );
+    return rule;
+  });
   const defaultPrivacy = options["default-privacy"] ?? null;
   if (defaultPrivacy && !PRIVACY_MODES.includes(defaultPrivacy)) {
     throw new WrappedError(
@@ -2754,6 +2794,7 @@ export function collect(options = {}, deps = {}) {
       (repo.visibility === "public" ? "full" : "generalized");
   }
 
+  const compiledLayers = compileLayerRules(layerRules);
   const raw = {
     schema_version: SCHEMA_VERSION,
     kind: "code-wrapped-raw-context",
@@ -2769,6 +2810,8 @@ export function collect(options = {}, deps = {}) {
     groups,
     default_privacy: defaultPrivacy,
     redact_terms: parseCsv(options["redact-terms"]),
+    // collect --layer overrides of the stack split's rules. Local only.
+    layer_rules: layerRules,
     repos: repoList,
     commits: [...commits.values()].sort((a, b) => a.date.localeCompare(b.date)),
     prs: prList.map((p) => ({
@@ -2785,6 +2828,9 @@ export function collect(options = {}, deps = {}) {
       commit_shas: p.commit_shas,
       agents: p.agents,
       source: p.source,
+      // The stack layers its paths touched (gh files, or a local squash
+      // commit's), or null when it has none.
+      layers: prLayers(p.files, compiledLayers),
     })),
     releases: [...releases.values()].sort((a, b) =>
       a.date.localeCompare(b.date),
@@ -3148,7 +3194,7 @@ function zoneEvents(list, key, zone) {
  * label } where label is the name shown (full), an alias (generalized) or
  * null (metrics-only).
  */
-export function computeEditionStats(raw, edition) {
+export function computeEditionStats(raw, edition, warnings = []) {
   const zone = makeZoner(raw.timezone);
   const Y = raw.year;
   const [cm, cd] = raw.cutoff.split("-").map(Number);
@@ -3243,6 +3289,13 @@ export function computeEditionStats(raw, edition) {
       lines: restLines,
       share_pct: pct(restLines, totalLines),
     });
+
+  // The stack split: counts only, the same in every privacy mode.
+  const { stack, warning: stackWarning } = stackOf(
+    prsY.map((e) => e.item),
+    raw.layer_rules ?? [],
+  );
+  if (stackWarning) warnings.push(stackWarning);
 
   // Agents.
   const agentPrs = prsY.filter((e) => e.item.agents.length);
@@ -3442,6 +3495,7 @@ export function computeEditionStats(raw, edition) {
     patterns,
     benchmark,
     contributions: contributionsOf(raw, edition),
+    stack,
   };
 }
 
@@ -4323,6 +4377,7 @@ export function sanitize(options = {}) {
     const dir = path.join(runDir, "editions", edition.slug);
     ensureDir(dir);
     const manifest = buildRedactionManifest(raw, edition);
+    const warnings = [];
     const stats = {
       schema_version: SCHEMA_VERSION,
       kind: "code-wrapped-deck-stats",
@@ -4336,7 +4391,7 @@ export function sanitize(options = {}) {
         public_only: edition.public_only,
         privacy_modes: edition.privacy_modes,
       },
-      ...computeEditionStats(raw, edition),
+      ...computeEditionStats(raw, edition, warnings),
     };
     // Self-check: a leak in deck-stats.json is a bug in this script, not in the deck.
     const scan = createLeakScanner(manifest);
@@ -4395,6 +4450,7 @@ export function sanitize(options = {}) {
       dir,
       scope_line: edition.scope_line,
       privacy_modes: edition.privacy_modes,
+      warnings,
     });
   }
   return { editions: results };
@@ -5272,6 +5328,28 @@ function contributionsVisual(ctx) {
   return `<div class="pnl cgraph an rise"><div class="cgi">${rows}<div class="cgk"><span>Less</span>${key}<span>More</span></div></div></div>`;
 }
 
+/**
+ * stack: one bar per layer any pull request touched, the biggest first, each
+ * growing in turn (kit stagger `--i`), its share bound. Widths are against
+ * the top layer's, so the top bar fills the row.
+ */
+function stackVisual(ctx) {
+  const { layers } = ctx.stats.stack;
+  const rows = STACK_LAYERS.filter((id) => layers[id]?.prs > 0).sort(
+    (a, b) =>
+      layers[b].prs - layers[a].prs ||
+      STACK_LAYERS.indexOf(a) - STACK_LAYERS.indexOf(b),
+  );
+  const max = Math.max(1, ...rows.map((id) => layers[id].share_pct));
+  const colors = ["var(--a1)", "var(--a2)", "var(--a3)"];
+  return `<div class="pnl stk">${rows
+    .map(
+      (id, k) =>
+        `<div class="sr${k === 0 ? " top" : ""}"><span>${escapeHtml(STACK_LABELS[id])}</span><b><i class="an growx" style="--i:${k};--w:${Math.max(2, Math.round((layers[id].share_pct / max) * 100))}%;--c:${colors[k] ?? "var(--mut)"}"></i></b>${bindSpan(ctx, `stack.layers.${id}.share_pct`, "pct")}</div>`,
+    )
+    .join("")}</div>`;
+}
+
 /** weekday: a monospace histogram, one gradient bar per day. */
 function weekdayVisual(ctx) {
   const w = ctx.stats.weekday;
@@ -5865,6 +5943,7 @@ const KIND_MODE = {
   eras: "light",
   persona: "dark",
   contributions: "dark",
+  stack: "dark",
   custom: "dark",
 };
 /** Shortens text to at most `max` characters, at a word break, with an ellipsis. */
@@ -6017,6 +6096,25 @@ function kindDefaults(kind, stats, slide, buildIndex) {
         }`,
       };
     }
+    case "stack": {
+      const st = stats.stack;
+      if (!st || !st.top)
+        throw new WrappedError(
+          `stories.json asks for a stack slide, but deck-stats.json ${
+            st
+              ? `has no layer in stack: none of the ${st.coverage.prs_with_paths} merged pull requests with paths touched a file the layer rules know (collect again with --layer '<glob>=<layer>')`
+              : `has no stack for this edition: fewer than ${STACK_MIN_PRS} merged pull requests, or fewer than ${STACK_MIN_COVERAGE_PCT}% of them, had file paths (sanitize's warning says how many)`
+          }; leave the slide out`,
+        );
+      return {
+        lead: `So what kind of builder are you? ${STACK_KIND_LEADS[st.kind] ?? ""}`.trim(),
+        number: { stat: "stack.top.share_pct", format: "pct" },
+        sentence:
+          st.second && st.second.share_pct >= STACK_SECOND_MIN_PCT
+            ? `of your pull requests touched ${STACK_NOUNS[st.top.id]}, and {{stack.second.share_pct|pct}} ${STACK_NOUNS[st.second.id]}.`
+            : `of your pull requests touched ${STACK_NOUNS[st.top.id]}.`,
+      };
+    }
     case "persona":
       return { lead: "Based on your shipping rhythm, you are" };
     case "codebases":
@@ -6119,6 +6217,8 @@ function defaultCaption(kind, stats, build) {
       return "$ whoami --builder-type";
     case "contributions":
       return "// contributions in {{year|text}}";
+    case "stack":
+      return "// git diff --stat {{year|text}}";
     default:
       return "";
   }
@@ -6288,9 +6388,9 @@ function slideHtml(ctx, slide, i, total) {
   const sentence = slide.sentence ?? defaults.sentence;
   const number =
     slide.number === null ? null : (slide.number ?? defaults.number);
-  // Every number on the contributions slide is bound: a total someone typed
-  // could pass for GitHub's.
-  if (kind === "contributions")
+  // Every number on the contributions and stack slides is bound: a total
+  // someone typed could pass for GitHub's, a share for the stack split's.
+  if (kind === "contributions" || kind === "stack")
     for (const [field, text] of [
       ["lead", lead],
       ["sentence", sentence],
@@ -6300,7 +6400,7 @@ function slideHtml(ctx, slide, i, total) {
         .match(LOOSE_NUMBER_RE);
       if (loose)
         throw new WrappedError(
-          `Slide ${i + 1}: the contributions slide's ${field} has a number that is not bound to deck-stats.json: "${loose[0]}"; write it as {{path|format}}`,
+          `Slide ${i + 1}: the ${kind} slide's ${field} has a number that is not bound to deck-stats.json: "${loose[0]}"; write it as {{path|format}}`,
         );
     }
   const dur = Math.max(
@@ -6385,6 +6485,9 @@ function slideHtml(ctx, slide, i, total) {
       break;
     case "contributions":
       vis = contributionsVisual(ctx);
+      break;
+    case "stack":
+      vis = stackVisual(ctx);
       break;
     case "persona":
       vis = personaVisual(ctx, slide, i);
@@ -9525,7 +9628,7 @@ const BOOLEAN_FLAGS = new Set([
   "new",
   "new-music",
 ]);
-const REPEATABLE = new Set(["group"]);
+const REPEATABLE = new Set(["group", "layer"]);
 
 export function parseArgs(argv) {
   const positional = [];
@@ -9559,7 +9662,7 @@ export const USAGE = `code_wrapped.mjs <command> [options]
   collect   --out <run-dir> [--year YYYY] [--cutoff MM-DD] [--dirs a,b] [--repos o/r,..]
             [--gh | --gh-fixture f.json | --stats-export f.json [--contributions]] [--fresh] [--author emails,handles] [--timezone tz]
             [--group name=selector[:full|generalized|metrics-only]]... [--default-privacy mode]
-            [--redact-terms a,b]
+            [--redact-terms a,b] [--layer '<glob>=<layer>']...
   sanitize  --run-dir <dir> [--split-by-group]
   media     --run-dir <dir> [--max-per-build 3] [--approve id,id] [--gh-fixture f.json | --stats-export f.json]
   render    --stats <deck-stats.json> --out <dist> [--stories stories.json] [--name N] [--year YYYY] [--no-sound] [--no-credit]
@@ -9616,8 +9719,11 @@ export async function runCli(argv, io = {}, deps = {}) {
       }
       case "sanitize": {
         const result = sanitize(options);
-        for (const e of result.editions)
+        for (const e of result.editions) {
           say(`edition ${e.slug}: ${e.scope_line} -> ${e.dir}`);
+          for (const w of e.warnings ?? [])
+            stderr.write(`warning: edition ${e.slug}: ${w}\n`);
+        }
         return 0;
       }
       case "media": {

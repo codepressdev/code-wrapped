@@ -177,6 +177,12 @@ export interface RawPr {
   commit_shas: string[];
   agents: string[];
   source: "gh" | "git";
+  /**
+   * The stack layers its paths touched, each once ([] when every path is a
+   * test, doc, lockfile or unknown), or null when it has no paths. Missing
+   * in a raw_context.json from an older collect: sanitize reads `files`.
+   */
+  layers?: StackLayer[] | null;
 }
 
 export interface RawBuild {
@@ -239,6 +245,8 @@ export interface RawContext {
   groups: GroupSpec[];
   default_privacy: Privacy | null;
   redact_terms: string[];
+  /** collect --layer overrides of the stack split's rules. Never in deck-stats. */
+  layer_rules?: LayerRule[];
   repos: RawRepo[];
   commits: RawCommit[];
   prs: RawPr[];
@@ -375,7 +383,69 @@ export interface DeckStats {
    * public-only edition whose calendar counts private work.
    */
   contributions: DeckContributions | null;
+  /**
+   * The stack split, or null: fewer than STACK_MIN_PRS merged pull requests,
+   * or fewer than STACK_MIN_COVERAGE_PCT% of them, had file paths.
+   */
+  stack: DeckStack | null;
 }
+
+export type StackLayer =
+  | "frontend"
+  | "backend"
+  | "infra"
+  | "mobile"
+  | "agents"
+  | "data";
+export type StackKind = StackLayer | "full-stack";
+/** One `collect --layer '<glob>=<layer>'` rule. */
+export interface LayerRule {
+  glob: string;
+  layer: StackLayer;
+}
+/**
+ * deck-stats.json `stack`: counts only, the same in every privacy mode. Each
+ * pull request counts once in each layer it touched; shares are of the pull
+ * requests with paths, so they can sum past 100.
+ */
+export interface DeckStack {
+  layers: Record<StackLayer, { prs: number; share_pct: number }>;
+  top: { id: StackLayer; share_pct: number } | null;
+  second: { id: StackLayer; share_pct: number } | null;
+  /** A suggestion the agent may override: "full-stack", else the top layer. */
+  kind: StackKind | null;
+  coverage: { prs_with_paths: number; prs: number };
+}
+export declare const STACK_LAYERS: readonly StackLayer[];
+export declare const STACK_MIN_PRS: number;
+export declare const STACK_MIN_COVERAGE_PCT: number;
+export declare const STACK_FULL_MIN_PCT: number;
+/** The default sentence names the second layer only at this share or more. */
+export declare const STACK_SECOND_MIN_PCT: number;
+export declare const STACK_RULES: ReadonlyArray<{
+  layer: StackLayer;
+  files: readonly string[];
+  dirs: readonly string[];
+  exts: readonly string[];
+}>;
+/** A --layer glob as a RegExp over a repo-relative path. */
+export declare function layerGlob(glob: string): RegExp;
+/** `--layer '<glob>=<layer>'` as a rule, or null when it is not one. */
+export declare function parseLayerSpec(spec: string): LayerRule | null;
+/** The layer one repo-relative path belongs to, or null. */
+export declare function layerOf(
+  filePath: string,
+  overrides?: Array<{ layer: StackLayer; re: RegExp }>,
+): StackLayer | null;
+/** The layers a pull request's files touched, or null with no paths. */
+export declare function prLayers(
+  files: Array<[string, number, number] | string> | null | undefined,
+  compiled?: Array<{ layer: StackLayer; re: RegExp }>,
+): StackLayer[] | null;
+export declare function stackOf(
+  prs: Array<Pick<RawPr, "files" | "layers">>,
+  rules?: LayerRule[],
+): { stack: DeckStack | null; warning: string | null };
 
 /**
  * deck-stats.json `patterns`: facts for the agent to read, never a verdict.
@@ -936,6 +1006,8 @@ export declare function languageOf(filePath: string): string | null;
 export declare function computeEditionStats(
   raw: RawContext,
   edition: EditionPlan,
+  /** Collects notes for the person, such as why `stack` is null. */
+  warnings?: string[],
 ): Omit<
   DeckStats,
   "schema_version" | "kind" | "year" | "cutoff" | "timezone" | "edition"
@@ -961,6 +1033,8 @@ export declare function sanitize(options: CliOptions): {
     dir: string;
     scope_line: string;
     privacy_modes: Privacy[];
+    /** Notes for the person, such as why `stack` is null. */
+    warnings: string[];
   }>;
 };
 export declare function resolveStat(stats: unknown, statPath: string): unknown;

@@ -2177,6 +2177,46 @@
         font-weight: 700;
       }
 
+      /* stack: one bar per layer, growing in turn */
+      .stk {
+        display: flex;
+        flex-direction: column;
+        gap: 0.6em;
+        font-size: min(calc(var(--u) * 3.1), 6.2cqh);
+      }
+      .sr {
+        display: grid;
+        grid-template-columns: 6.2em minmax(0, 1fr) 2.8em;
+        align-items: center;
+        gap: 0.8em;
+        color: var(--mut);
+      }
+      .sr > span:first-child {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .sr b {
+        display: block;
+        height: 0.9em;
+      }
+      .sr b i {
+        display: block;
+        height: 100%;
+        width: var(--w);
+        min-width: 0.35em;
+        border-radius: calc(0.25em * var(--rad, 1));
+        background: var(--c, var(--a1));
+      }
+      .sr > span:last-child {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .sr.top {
+        color: var(--ink);
+        font-weight: 700;
+      }
+
       /* languages: editor tabs and a language bar */
       .langs {
         display: flex;
