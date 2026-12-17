@@ -4,3 +4,7 @@ wrapped-dist/
 wrapped-social/
 node_modules/
 .DS_Store
+# Your own messages to your agents (collect --agent-history) and the themes
+# matched in them: they never leave your machine, wherever a run is written.
+agent_history.json
+focus.json

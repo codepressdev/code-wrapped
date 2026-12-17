@@ -6,13 +6,13 @@ How to turn `deck-stats.json` into a deck people finish and share. Read this bef
 
 A good deck works like a recap you keep tapping through to learn more about yourself: each slide answers one question and raises the next. Tell the year in five acts:
 
-| Act | What it does           | The viewer thinks          | Slides it usually holds                                                                                                |
-| --- | ---------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| I   | The opening hook       | "Wait, how much?"          | `opener`, then the hook you inferred: `ytd`, `benchmark`, `contributions` or a `custom` slide                          |
-| II  | The capabilities built | "What did all that build?" | `shipped` (optional), 1–3 `build`, `more`, `releases`                                                                  |
-| III | The behavioural mirror | "It knows how I work."     | `eras`, then the sharpest of `hour`, `dual-shift`, `night-run`, `streak`, `week`, `agents`, `stack` or a `custom` clue |
-| IV  | The Builder Archetype  | "That's who I am."         | `persona`                                                                                                              |
-| V   | The trophy             | "I'm posting this."        | `receipt`, wearing the archetype                                                                                       |
+| Act | What it does           | The viewer thinks          | Slides it usually holds                                                                                                                          |
+| --- | ---------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| I   | The opening hook       | "Wait, how much?"          | `opener`, then the hook you inferred: `ytd`, `benchmark`, `contributions` or a `custom` slide                                                    |
+| II  | The capabilities built | "What did all that build?" | `shipped` (optional), 1–3 `build`, `more`, `releases`                                                                                            |
+| III | The behavioural mirror | "It knows how I work."     | `eras`, then the sharpest of `hour`, `dual-shift`, `night-run`, `streak`, `week`, `agents`, `stack`, `focus`, `deep`, `cares` or a `custom` clue |
+| IV  | The Builder Archetype  | "That's who I am."         | `persona`                                                                                                                                        |
+| V   | The trophy             | "I'm posting this."        | `receipt`, wearing the archetype                                                                                                                 |
 
 The arc is the shape; you choose what fills it. Read the person first (step 4 of `SKILL.md`) and infer from their activity and what shipped where they genuinely shine: the hook, how many slides each act needs and which clues are sharpest. A focused or quiet year often tells best in 6 to 8 slides; a rich year with several eras in 9 to 11. Two builders should get decks of different shapes.
 
@@ -21,6 +21,7 @@ The arc is the shape; you choose what fills it. Read the person first (step 4 of
 3. **One idea per slide.** A lead line, one big number, one sentence, one visual. If a slide needs two sentences to explain, split it or cut it.
 4. **Show capabilities.** Act II tells what a cluster of work made possible (see [Telling a build as a capability](#telling-a-build-as-a-capability)), with a screenshot, a 6-second clip or a replay of it working wherever one is allowed.
 5. **Setup → Reveal.** Each Act III slide leads with a setup and lets the number and sentence land the reveal (see [Writing rules](#writing-rules)).
+   When agents write much of the code, the mirror is what the person chose to work on, not how their code looks: with an agent history (`focus` in `deck-stats.json`), prefer `focus`, `deep`, `cares` and `stack` over code-style slides such as `languages` (see [Focus, deep and cares](#focus-deep-and-cares)).
 6. **Numbers are bound, never typed.** Every number comes from `deck-stats.json` through `"number": {"stat": ...}` or `{{path|format}}`. The audit fails a deck whose text and data disagree.
 7. **At most 3 `build` slides**; every other shipped build goes in `more`. Drop a slide whose fact another slide already tells (a `week` that repeats the `streak`, a `codebases` with one codebase). Never pad.
 
@@ -58,6 +59,9 @@ Every slide is a developer artifact on one shared system: the theme's dark or li
 | III | `night-run`     | The longest run of late nights, and how few of its nights were quiet.                                         | `patterns.night_run.nights`                                              | a moon over one cell per day of the run, the late nights lighting in order and the quiet ones left dim                                                    |
 | III | `agents`        | How much was co-written with an AI agent.                                                                     | `agents.share_pct`                                                       | `Co-authored-by:` trailers per agent and a split bar                                                                                                      |
 | III | `languages`     | The top language, and the runner-up.                                                                          | `languages.top_share_pct`                                                | editor tabs `main.<ext>` and a bar in each language's colour                                                                                              |
+| III | `focus`         | The problems the person chose to work on with their agents.                                                   | `focus.sessions` (or a theme's `sessions`)                               | bars for the top five themes, each label over its bar with its session count                                                                              |
+| III | `deep`          | Where they went deepest: one theme, week after week.                                                          | `focus.deep.messages`                                                    | one bar per week of the year, the current streak lit and earlier weeks muted, month ticks under them                                                      |
+| III | `cares`         | What they kept asking their agents: what they care about.                                                     | the first care's `messages`                                              | chat-bubble pills, one per care, each with how many times it came up                                                                                      |
 | III | `stack`         | What kind of builder: full stack, frontend, backend, infra, mobile, agents or data.                           | `stack.top.share_pct`                                                    | one bar per layer touched, biggest first, growing in turn, each share bound                                                                               |
 | III | `codebases`     | How many codebases, and where most of it went.                                                                | `totals.codebases`, `where.top_label`                                    | a `tree` listing with share meters; metrics-only work is "unnamed"                                                                                        |
 | IV  | `persona`       | The Builder Archetype: `stories.json` `persona`'s label, line and proof pills.                                | `persona.label`                                                          | an emblem (yours or a sun and moon) over up to 3 bound pills                                                                                              |
@@ -74,6 +78,8 @@ Years in `ytd.not_collected` were never collected (a stats export that starts la
 `night-run` needs `patterns.night_run` and its `map` (one 0 or 1 per day of the run): `render` refuses the slide when the year has no run of 7 or more late nights (a year of fewer than 10 units has none), or when `deck-stats.json` was written before the map existed (run `sanitize` again). Its default lead starts from `{{patterns.night_run.start_label|text}}`; the number is the late nights and the sentence is "of {{patterns.night_run.days}} nights, through {{patterns.night_run.end_label|text}}.".
 
 On `contributions`, `dual-shift` and `night-run` every number in the lead and sentence is bound: `render` refuses a typed one and names the field.
+
+`focus`, `deep` and `cares` need `focus` in `deck-stats.json` (see [Focus, deep and cares](#focus-deep-and-cares)); `render` refuses them, saying why, without it, and refuses a number typed into their lead or sentence.
 
 `stack` needs `stack` in `deck-stats.json`: which layers each merged pull request in the year touched, from the paths of its files (the gh source's first 40 files, a stats export's files, a local squash commit's numstat). A pull request counts once in each layer it touched, so the shares are of the pull requests with paths and can add up past 100%. `stack.kind` is a suggestion: `full-stack` when frontend and backend each reach 25%, else the top layer. Override it with your own `lead` when what shipped says otherwise (a backend-heavy year that launched a whole product can still be "Full stack."). The default lead is "So what kind of builder are you?" and the kind's answer ("Full stack.", "Frontend at heart."…), and the default sentence binds the top two shares, naming the second layer only when it holds 10% or more of the pull requests (`STACK_SECOND_MIN_PCT`); below that it ends with the top layer alone. Every number on the slide is bound; a typed one is refused. `stack` is null when fewer than 50 pull requests, or fewer than 20% of them, had paths (a commit-counted year, a stats export without detail, local merge commits), and `sanitize` warns with how many had them; `render` refuses the slide then. It holds counts and layer ids only, the same in every privacy mode: no path or repo name ever reaches it. No default deck shows it: add `{ "kind": "stack" }` to Act III when the split is a clear answer to "what kind of builder?".
 
@@ -99,6 +105,63 @@ Use `custom` for anything else: an Act I hook on craft or momentum, an Act III p
 Every slide takes an optional `caption`: one line of at most 80 characters, written as a command or a code comment, with numbers bound like any copy (`"caption": "// {{streak.days}} days, no breaks"`). `"caption": null` hides it. Leave it out for the kind's own caption.
 
 The 20-second video is a trailer of these acts: the opener, the Act I hook, the top build, the sharpest Act III clue, the `persona` and the `receipt` (`references/video.md`). A deck that follows the arc gets a trailer that does too.
+
+## Focus, deep and cares
+
+With agents writing much of the code, the person's own messages to their agents say more about their year than their code style: which problems they chose, where they went deep, what they kept asking for. `collect --agent-history` gathers those messages from every source into `agent_history.json` (see step 2 of `SKILL.md`). You read it and write `focus.json`; `sanitize` counts it into `deck-stats.json` `focus`.
+
+**Write `focus.json`** in the run folder (or `editions/<name>/focus.json` for one edition only), before `sanitize`:
+
+```json
+{
+  "themes": [
+    {
+      "id": "launch",
+      "label": "launch & growth",
+      "match": ["launch", "onboarding", "pricing page"]
+    },
+    {
+      "id": "speed",
+      "label": "CI speed",
+      "match": ["\\bfaster\\b", "flaky", "\\bshards?\\b"]
+    }
+  ],
+  "deep": "launch",
+  "cares": [
+    {
+      "id": "why",
+      "label": "why?",
+      "match": ["^why\\b", "\\bwhy (?:is|does|did)\\b"]
+    },
+    {
+      "id": "works",
+      "label": "make sure it works",
+      "match": ["actually works", "make sure it works"]
+    }
+  ]
+}
+```
+
+- **Read a sample first.** Read a few hundred messages across the year (the start, the middle, the end, the longest sessions), not only the latest ones.
+- **Cluster by the kind of problem**, not by repo or tool: shipping a launch, chasing bugs, speeding up CI, design and UI, data and billing, agent tooling. Up to 8 `themes`; `deep` names the one they returned to most steadily; up to 5 `cares` are what they kept asking for in their own words (why, faster, simpler, make sure it works).
+- **`match`** is a list of case-insensitive regular expressions. A theme counts every session where any message matches any of them; a care counts the messages that match. Check a pattern against the sample before you trust it, and keep it specific enough that it does not catch everything.
+- **Labels are generic**: 28 characters at most, no client, customer, product code name or person, no repo or org name, no paths, emails or numbers. Each label goes through the same leak checks as the rest of the deck, and a label that leaks stops `sanitize` with a message naming it: rewrite it.
+- A theme or care seen in fewer than 3 sessions is left out with a warning. `deep` needs its theme to survive.
+- A public-only edition gets `focus: null`: agent history reflects private work too.
+
+**What `sanitize` writes** (`focus` in `deck-stats.json`):
+
+- `sessions`, `messages`: the whole year's agent history.
+- `coverage`: `first_label`, `last_label`, `months_active`. For you, never for default copy.
+- `themes[]`: `id`, `label`, `sessions`, `messages` (in those sessions), `share_pct` (of all sessions), `first_label`, `last_label`, most sessions first.
+- `deep`: `id`, `label`, `sessions`, `messages`, `weeks_active`, `streak_weeks` (consecutive active weeks ending at the latest week with any history), `streak_current` (that streak runs to within a week of when you collected, or of 31 December; the default sentence says "in every one of the last N weeks" only then, and "across N weeks" otherwise), `longest_session_messages`, `longest_session_days`, and `weekly[]` (messages per Monday-start week, from the week of 1 January to the latest week with any history).
+- `cares[]`: `id`, `label`, `messages`, in your order; the `cares` slide leads with the first.
+
+**Speak for the year.** The slides never name a start date ("since Oct 15"): they tell the year. When `coverage.first_label` starts late in the year, or `months_active` is low, the history on this machine is not the whole year: before rendering, add the person's other sources (Claude Code and Codex on their other machines, or a CodePress export of their cloud history, passed as `--agent-history <file.jsonl>`), collect and sanitize again. Never caveat the slide instead.
+
+**Frame it positively.** "With agents writing the code, you chose the problems." → the number of sessions; "Where you went deepest: launch & growth." → the messages, the streak and the longest thread. Every number is bound (`{{focus.deep.streak_weeks}}`); a typed one is refused. Never call a streak current in your own copy when `streak_current` is false.
+
+**One theme or one care is not a slide.** With a single surviving theme, a `focus` slide's bar only repeats its number, and a single care does the same on `cares`: leave the slide out, or fold the theme into the `deep` slide.
 
 ## The opener
 

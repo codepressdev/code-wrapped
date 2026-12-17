@@ -75,7 +75,7 @@ Each group of repositories gets one mode:
 
 Private and organization repositories default to `generalized`. With `--split-by-group`, each group gets its own deck, so a public edition never holds private work at all.
 
-`collect` writes `raw_context.json`, which holds real names, titles, paths and commit SHAs. It stays on your machine. `sanitize` writes `deck-stats.json`, the only numbers and words a deck may use, and `redaction_manifest.json`, everything the audit looks for.
+`collect` writes `raw_context.json`, which holds real names, titles, paths and commit SHAs. It stays on your machine. With `--agent-history`, it also reads your own messages to your coding agents (Claude Code and Codex on this machine, plus any export files you pass) into `agent_history.json`, so the deck can show what you chose to work on, where you went deep and what you kept asking. That file holds your own words: it stays on your machine, `render` never reads it, and `audit`, `video` and `publish` refuse a deck folder that holds it. Your agent writes `focus.json` (generic theme labels and the patterns that find them), and `sanitize` puts only counts and those labels in the deck, after the same leak checks as every other word. `sanitize` writes `deck-stats.json`, the only numbers and words a deck may use, and `redaction_manifest.json`, everything the audit looks for.
 
 ### The audit gate
 
@@ -124,7 +124,7 @@ node scripts/code_wrapped.mjs publish --html wrapped-dist/index.html \
 ```
 
 - It runs the same audit as `video`, plus the caption check, and sends nothing when either fails.
-- It uploads `index.html`, `favicon.svg`, the three cuts and `cover.png`. `caption.txt`, `raw_context.json` and the other run files stay on your machine.
+- It uploads `index.html`, `favicon.svg`, the three cuts and `cover.png`. `caption.txt`, `raw_context.json`, `agent_history.json` and the other run files stay on your machine.
 - The uploaded copy of the deck gets preview tags (its title and the cover image) and a Download video button beside Share, with the vertical cut, the 20-second cut and the feed cut. Your local `index.html` is not changed.
 - Hosting serves files up to 20 MiB. A longer cut goes up as a smaller web copy made with ffmpeg; your own file stays as it is. Without ffmpeg, that cut stays on your machine. Over 150 MiB in all, it stops before sending anything.
 - It prints the live link to post, a Manage link to keep private (it controls the link), and the date the link goes down. The link stays up 7 days; sign in from the Manage link to keep it for free.

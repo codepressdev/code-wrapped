@@ -27,7 +27,8 @@ export declare class WrappedError extends Error {
 /** CLI-style options: `--key value` becomes `{ key: "value" }`. */
 export type CliOptions = Record<
   string,
-  string | boolean | string[] | undefined
+  // A repeatable flag that may stand alone (`--agent-history [file]`) holds true for each bare use.
+  string | boolean | Array<string | true> | undefined
 >;
 
 export interface ZonedParts {
@@ -123,6 +124,11 @@ export interface Deps {
   readBrandFile?: (file: string) => string;
   /** Stands in for node:crypto's randomInt (max exclusive) when a Wrapped draws its music's seed and mood. */
   randomInt?: (min: number, max: number) => number;
+  /** --agent-history: the home whose .claude and .codex are read (tests). */
+  home?: string;
+  /** --agent-history: the Claude Code and Codex homes to read; null skips one. */
+  agentHomes?: { claude: string | null; codex: string | null };
+  env?: Record<string, string | undefined>;
 }
 
 /**
@@ -230,6 +236,187 @@ export declare function calendarFromCollection(
   to: string,
 ): RawContributions | null;
 
+/** One message the person typed to an agent. */
+export interface AgentMessage {
+  at: string;
+  session: string;
+  source: string;
+  text: string;
+}
+/** A message kept in agent_history.json, with its local date. */
+export interface AgentHistoryMessage extends AgentMessage {
+  date: string;
+}
+export type AgentSkipped = Record<string, number>;
+export declare const AGENT_HISTORY_FILE: string;
+export declare const BRIEF_MAX_CHARS: number;
+export declare const PLATFORM_NOTICE_PREFIXES: readonly string[];
+export declare const LOCAL_ONLY_FILES: readonly string[];
+/** Why a message is not the person's own words ("brief", "notice", "empty"), or null. */
+export declare function machineTextReason(text: string): string | null;
+export declare function parseClaudeCodeSession(
+  text: string,
+  options?: { session?: string | null },
+): { messages: AgentMessage[]; skipped: AgentSkipped };
+export declare function parseCodexSession(
+  text: string,
+  options?: { session?: string | null },
+): { messages: AgentMessage[]; skipped: AgentSkipped };
+/** Every v1 record of an export file, with its type (a missing one is "message"). */
+export declare function exportRecords(text: string): {
+  records: Array<Record<string, unknown> & { type: string }>;
+  skipped: number;
+};
+export declare function parseAgentHistoryExport(
+  text: string,
+  options?: { source?: string },
+): { messages: AgentMessage[]; skipped: number; other: Record<string, number> };
+export declare function agentHomes(options?: {
+  env?: Record<string, string | undefined>;
+  home?: string;
+}): { claude: string; codex: string };
+export declare function claudeCodeFiles(
+  claudeHome: string,
+  options?: { notBefore?: number },
+): string[];
+export declare function codexFiles(
+  codexHome: string,
+  options?: { notBefore?: number },
+): string[];
+/** Monday-start week of `year` for a YYYY-MM-DD date; week 0 holds January 1. */
+export declare function weekOfYear(year: number, date: string): number;
+export interface AgentHistorySource {
+  source: string;
+  files: number;
+  read: number;
+  messages: number;
+  outside_year: number;
+  duplicates: number;
+  skipped: AgentSkipped;
+}
+export interface AgentHistory {
+  messages: AgentHistoryMessage[];
+  sources: AgentHistorySource[];
+}
+export declare function readAgentHistory(options: {
+  year: number;
+  zone: (iso: string) => ZonedParts | null;
+  claude?: string | null;
+  codex?: string | null;
+  files?: string[];
+  readFile?: (file: string) => string;
+}): AgentHistory;
+export interface AgentHistorySummary {
+  messages: number;
+  sessions: number;
+  first: string | null;
+  last: string | null;
+  /** Messages per Monday-start week of the year, from week 0 to the last with data. */
+  by_week: number[];
+}
+export declare function agentHistorySummary(
+  history: AgentHistory,
+  year: number,
+): AgentHistorySummary;
+export interface AgentHistoryDocument {
+  schema_version: number;
+  kind: "code-wrapped-agent-history";
+  local_only: true;
+  about: string;
+  year: number;
+  timezone: string;
+  generated_at: string;
+  sources: AgentHistorySource[];
+  summary: AgentHistorySummary;
+  messages: AgentHistoryMessage[];
+}
+export declare function agentHistoryDocument(
+  history: AgentHistory,
+  options: { year: number; timezone: string; generatedAt: string },
+): AgentHistoryDocument;
+
+/** focus.json, written by the agent from agent_history.json. */
+export interface FocusEntrySpec {
+  id: string;
+  label: string;
+  match: string[];
+}
+export interface FocusSpec {
+  themes: FocusEntrySpec[];
+  deep?: string | null;
+  cares?: FocusEntrySpec[];
+}
+export declare const FOCUS_FILE: string;
+export declare const FOCUS_LABEL_MAX: number;
+export declare const FOCUS_MIN_SESSIONS: number;
+export declare function parseFocusSpec(
+  spec: unknown,
+  options?: { Err?: new (message: string) => Error },
+): {
+  themes: Array<{ id: string; label: string; res: RegExp[] }>;
+  deep: string | null;
+  cares: Array<{ id: string; label: string; res: RegExp[] }>;
+};
+export declare function checkFocusLabel(
+  label: string,
+  where: string,
+  options?: {
+    scan?:
+      | ((text: string, options?: { where?: string }) => AuditFinding[])
+      | null;
+    Err?: new (message: string) => Error;
+  },
+): void;
+export interface DeckFocusTheme {
+  id: string;
+  label: string;
+  sessions: number;
+  messages: number;
+  share_pct: number;
+  first_label: string;
+  last_label: string;
+}
+export interface DeckFocusDeep {
+  id: string;
+  label: string;
+  sessions: number;
+  messages: number;
+  weeks_active: number;
+  /** Consecutive active weeks ending at the latest week with any history. */
+  streak_weeks: number;
+  /** The streak runs to within a week of collection (or of December 31). */
+  streak_current: boolean;
+  longest_session_messages: number;
+  longest_session_days: number;
+  /** Messages per Monday-start week, from the week of January 1 to the latest week with any history. */
+  weekly: number[];
+}
+export interface DeckFocus {
+  sessions: number;
+  messages: number;
+  /** For docs and the agent, never default copy. */
+  coverage: {
+    first_label: string | null;
+    last_label: string | null;
+    months_active: number;
+  };
+  themes: DeckFocusTheme[];
+  deep: DeckFocusDeep | null;
+  cares: Array<{ id: string; label: string; messages: number }>;
+}
+export declare function computeFocus(options: {
+  messages: Array<{ date: string; session: string; text: string }>;
+  spec: unknown;
+  year: number;
+  /** When the history was collected; decides `deep.streak_current`. */
+  asOf?: string | null;
+  scan?:
+    | ((text: string, options?: { where?: string }) => AuditFinding[])
+    | null;
+  warn?: (line: string) => void;
+  Err?: new (message: string) => Error;
+}): DeckFocus;
+
 export interface RawContext {
   schema_version: number;
   kind: "code-wrapped-raw-context";
@@ -260,6 +447,8 @@ export interface RawContext {
   emails_seen: string[];
   /** The GitHub contribution calendar, or null when collect read none. */
   contributions: RawContributions | null;
+  /** Counts only, when collect ran with --agent-history; the words stay in agent_history.json. */
+  agent_history?: AgentHistorySummary;
   builds: RawBuild[];
 }
 
@@ -383,6 +572,8 @@ export interface DeckStats {
    * public-only edition whose calendar counts private work.
    */
   contributions: DeckContributions | null;
+  /** From agent_history.json and focus.json; null without them and in a public-only edition. */
+  focus: DeckFocus | null;
   /**
    * The stack split, or null: fewer than STACK_MIN_PRS merged pull requests,
    * or fewer than STACK_MIN_COVERAGE_PCT% of them, had file paths.
@@ -1044,6 +1235,8 @@ export declare function sanitize(options: CliOptions): {
     /** Notes for the person, such as why `stack` is null. */
     warnings: string[];
   }>;
+  /** One line per theme or care left out, or a focus.json that was not used. */
+  warnings: string[];
 };
 export declare function resolveStat(stats: unknown, statPath: string): unknown;
 export declare function formatStat(value: unknown, format?: StatFormat): string;
@@ -1133,6 +1326,10 @@ export declare function auditDeck(input: {
   publishOrigin?: string | null;
 }): AuditResult;
 export declare function audit(options: CliOptions): AuditResult;
+/** One finding per local-only file (agent_history.json, focus.json) in any of `dirs`. */
+export declare function localOnlyFindings(
+  ...dirs: Array<string | null | undefined>
+): AuditFinding[];
 /** Pixel size of an image (PNG, JPEG, GIF, WebP) or MP4 clip from its header; null when unknown. */
 export declare function mediaSize(
   bytes: Uint8Array,

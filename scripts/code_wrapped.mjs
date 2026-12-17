@@ -7,7 +7,10 @@
  *
  *   discover  find local git repos and GitHub repos you worked in this year
  *   collect   gather commits, merged PRs, releases and candidate builds into
- *             <run>/raw_context.json (local only, never embedded in a deck)
+ *             <run>/raw_context.json (local only, never embedded in a deck);
+ *             with --agent-history, the person's own messages to their agents
+ *             into <run>/agent_history.json (local only; helpers in
+ *             scripts/agent/)
  *   sanitize  split into editions and apply each repo's privacy mode:
  *             deck-stats.json + redaction_manifest.json per edition
  *   media     pull screenshots and clips from merged PR descriptions,
@@ -59,6 +62,18 @@ import {
   siteArchives,
 } from "./publish/site.mjs";
 import { HOSTED_FILE_MAX_BYTES, makeWebCopy } from "./publish/web-copy.mjs";
+import {
+  AGENT_HISTORY_FILE,
+  agentHistoryDocument,
+  agentHistorySummary,
+  agentHomes,
+  readAgentHistory,
+} from "./agent/history.mjs";
+import {
+  computeFocus,
+  FOCUS_FILE,
+  FOCUS_MIN_SESSIONS,
+} from "./agent/focus.mjs";
 import {
   COVER_AT_MS,
   cutCapMs,
@@ -126,6 +141,31 @@ export {
   webCopyVideoKbps,
 } from "./publish/web-copy.mjs";
 export { readStoredZip, storedZip } from "./publish/zip.mjs";
+export {
+  AGENT_HISTORY_FILE,
+  agentHistoryDocument,
+  agentHistorySummary,
+  agentHomes,
+  BRIEF_MAX_CHARS,
+  claudeCodeFiles,
+  codexFiles,
+  exportRecords,
+  machineTextReason,
+  parseAgentHistoryExport,
+  parseClaudeCodeSession,
+  parseCodexSession,
+  PLATFORM_NOTICE_PREFIXES,
+  readAgentHistory,
+  weekOfYear,
+} from "./agent/history.mjs";
+export {
+  checkFocusLabel,
+  computeFocus,
+  FOCUS_FILE,
+  FOCUS_LABEL_MAX,
+  FOCUS_MIN_SESSIONS,
+  parseFocusSpec,
+} from "./agent/focus.mjs";
 export {
   frameList,
   recordCut,
@@ -2491,6 +2531,17 @@ export function collect(options = {}, deps = {}) {
         `warning: the stats export's data runs through ${coverage.through} (${Math.floor(age / 3600000)} h ago): anything merged since is missing. Sync the stats and write the export again for a fresh count.`,
       );
   }
+  // --agent-history (bare, or with export files, repeatable): checked before
+  // any fetch so a mistyped file stops the run at once.
+  const historyFlags = [options["agent-history"]]
+    .flat()
+    .filter((v) => v !== undefined && v !== null && v !== false);
+  const historyFiles = historyFlags
+    .filter((v) => typeof v === "string")
+    .map((f) => path.resolve(f));
+  for (const f of historyFiles)
+    if (!fs.existsSync(f))
+      throw new WrappedError(`--agent-history ${f} does not exist`);
   const yearsNotCollected = [];
   for (let y = year - 3; y < firstYear; y += 1) yearsNotCollected.push(y);
   const groups = (
@@ -2842,6 +2893,40 @@ export function collect(options = {}, deps = {}) {
   };
   raw.builds = clusterBuilds(raw, zone);
   ensureDir(options.out);
+  if (historyFlags.length) {
+    const homes =
+      deps.agentHomes ??
+      agentHomes({
+        env: deps.env ?? process.env,
+        home: deps.home ?? os.homedir(),
+      });
+    let history;
+    try {
+      history = readAgentHistory({
+        year,
+        zone,
+        claude: homes.claude,
+        codex: homes.codex,
+        files: historyFiles,
+      });
+    } catch (error) {
+      throw new WrappedError(error.message);
+    }
+    for (const src of history.sources)
+      log(
+        `agent history: ${src.source}: ${src.messages} message${src.messages === 1 ? "" : "s"} from ${src.read} file${src.read === 1 ? "" : "s"}${src.duplicates ? `, ${src.duplicates} already counted` : ""}`,
+      );
+    writeJson(
+      path.join(options.out, AGENT_HISTORY_FILE),
+      agentHistoryDocument(history, {
+        year,
+        timezone,
+        generatedAt: now.toISOString(),
+      }),
+    );
+    // Counts only: the words stay in agent_history.json.
+    raw.agent_history = agentHistorySummary(history, year);
+  }
   writeJson(path.join(options.out, "raw_context.json"), raw);
   // Brand tokens of each local clone the deck may describe; metrics-only
   // repos are never opened. Local only: it names files and holds logos.
@@ -4378,11 +4463,16 @@ export function sanitize(options = {}) {
     splitByGroup: Boolean(options["split-by-group"] ?? options.splitByGroup),
   });
   const results = [];
+  const warnings = [];
+  const warn = (line) => {
+    if (!warnings.includes(line)) warnings.push(line);
+  };
   for (const edition of editions) {
     const dir = path.join(runDir, "editions", edition.slug);
     ensureDir(dir);
     const manifest = buildRedactionManifest(raw, edition);
-    const warnings = [];
+    const scan = createLeakScanner(manifest);
+    const editionWarnings = [];
     const stats = {
       schema_version: SCHEMA_VERSION,
       kind: "code-wrapped-deck-stats",
@@ -4396,10 +4486,10 @@ export function sanitize(options = {}) {
         public_only: edition.public_only,
         privacy_modes: edition.privacy_modes,
       },
-      ...computeEditionStats(raw, edition, warnings),
+      ...computeEditionStats(raw, edition, editionWarnings),
+      focus: editionFocus(runDir, dir, raw, edition, { scan, warn }),
     };
     // Self-check: a leak in deck-stats.json is a bug in this script, not in the deck.
-    const scan = createLeakScanner(manifest);
     const leaks = collectStrings(stats).flatMap((s) =>
       scan(s, { where: "deck-stats.json" }),
     );
@@ -4455,10 +4545,57 @@ export function sanitize(options = {}) {
       dir,
       scope_line: edition.scope_line,
       privacy_modes: edition.privacy_modes,
-      warnings,
+      warnings: editionWarnings,
     });
   }
-  return { editions: results };
+  return { editions: results, warnings };
+}
+
+/**
+ * deck-stats `focus` for one edition, from agent_history.json and the
+ * agent's focus.json (the edition's own, else the run's), or null: without
+ * --agent-history, without focus.json, or in a public-only edition (agent
+ * history reflects private work too).
+ */
+function editionFocus(runDir, dir, raw, edition, { scan, warn }) {
+  const specPath = [
+    path.join(dir, FOCUS_FILE),
+    path.join(runDir, FOCUS_FILE),
+  ].find((f) => fs.existsSync(f));
+  if (!raw.agent_history) {
+    if (specPath)
+      warn(
+        `${specPath} is left unused: collect ran without --agent-history, so there is no agent history to count`,
+      );
+    return null;
+  }
+  if (edition.public_only) return null;
+  if (!specPath) {
+    warn(
+      `collect read your agent history, but there is no ${FOCUS_FILE}: read ${AGENT_HISTORY_FILE}, write ${path.join(runDir, FOCUS_FILE)} (references/story-catalog.md, "Focus, deep and cares") and sanitize again for the focus, deep and cares slides`,
+    );
+    return null;
+  }
+  const historyPath = path.join(runDir, AGENT_HISTORY_FILE);
+  if (!fs.existsSync(historyPath))
+    throw new WrappedError(
+      `${historyPath} is missing: run collect again with --agent-history`,
+    );
+  let spec;
+  try {
+    spec = JSON.parse(fs.readFileSync(specPath, "utf8"));
+  } catch (error) {
+    throw new WrappedError(`${specPath} is not valid JSON: ${error.message}`);
+  }
+  return computeFocus({
+    messages: readJson(historyPath).messages ?? [],
+    spec,
+    year: raw.year,
+    asOf: raw.generated_at ?? null,
+    scan,
+    warn,
+    Err: WrappedError,
+  });
 }
 
 // ------------------------------------------------------------ stat binding
@@ -5361,6 +5498,95 @@ function contributionsVisual(ctx) {
 }
 
 /**
+ * deck-stats `focus`, refusing a focus, deep or cares slide without it (or
+ * without the part `has` checks) and saying why.
+ */
+function needFocus(stats, kind, has) {
+  const f = stats.focus;
+  if (!f)
+    throw new WrappedError(
+      `stories.json asks for a ${kind} slide, but deck-stats.json has no focus for this edition: ${
+        stats.edition?.public_only
+          ? "a public-only edition leaves agent history out, because it reflects private work too"
+          : "collect with --agent-history, write focus.json from agent_history.json, then sanitize again"
+      }; or leave the slide out`,
+    );
+  if (!has(f))
+    throw new WrappedError(
+      `stories.json asks for a ${kind} slide, but deck-stats.json focus has ${
+        kind === "focus"
+          ? "no theme"
+          : kind === "deep"
+            ? "no deep theme"
+            : "no care"
+      } that matched ${FOCUS_MIN_SESSIONS} or more sessions: fix focus.json and sanitize again, or leave the slide out`,
+    );
+  return f;
+}
+
+/** focus: the top five themes as bars, each with its label and session count. */
+function focusVisual(ctx) {
+  const themes = ctx.stats.focus.themes.slice(0, 5);
+  const max = Math.max(1, ...themes.map((t) => t.sessions));
+  const rows = themes.map((t, k) => {
+    const w = Math.max(4, Math.round((t.sessions / max) * 100));
+    return `<div class="fr fr${k} an rise" style="--i:${k + 1}">${bindSpan(ctx, `focus.themes.${t.id}.label`, "text", { cls: "nm" })}<span class="mt"><i class="growx" style="--w:${w}%"></i></span>${bindSpan(ctx, `focus.themes.${t.id}.sessions`)}</div>`;
+  });
+  return `<div class="pnl fbars">${rows.join("")}</div>`;
+}
+
+/**
+ * deep: one bar per week of the year up to the latest week with any agent
+ * history, the current streak lit and earlier weeks muted, with month ticks
+ * under them. Heights are drawn, never written as numbers.
+ */
+function deepVisual(ctx) {
+  const d = ctx.stats.focus.deep;
+  const Y = ctx.stats.year;
+  const weekly = d.weekly;
+  const n = Math.max(1, weekly.length);
+  const max = Math.max(1, ...weekly);
+  const litFrom = n - d.streak_weeks;
+  const bars = weekly
+    .map((v, w) => {
+      // A square-root scale keeps one huge week from flattening the rest.
+      const h = v ? Math.max(6, Math.round(Math.sqrt(v / max) * 100)) : 2;
+      const cls = !v ? "z" : w >= litFrom ? "on" : "";
+      return `<i${cls ? ` class="${cls}"` : ""} style="--h:${h}%;--i:${w}"></i>`;
+    })
+    .join("");
+  // Month ticks at the week each month starts in; every other month when
+  // the bars run past half a year, so the labels never touch.
+  const offset = (new Date(Date.UTC(Y, 0, 1)).getUTCDay() + 6) % 7;
+  const step = n > 26 ? 2 : 1;
+  const ticks = [];
+  for (let m = 0; m < 12; m += step) {
+    const w = Math.floor((dayOfYear(Y, m + 1, 1) + offset) / 7);
+    if (w >= n) break;
+    // A tick starts at its week; one too near the right edge ends there.
+    const x = round1((w / n) * 100);
+    ticks.push(
+      x > 86
+        ? `<span class="r" style="--x:${round1(((w + 1) / n) * 100)}%">${MONTH_NAMES[m].slice(0, 3)}</span>`
+        : `<span style="--x:${x}%">${MONTH_NAMES[m].slice(0, 3)}</span>`,
+    );
+  }
+  return `<div class="pnl dweeks an rise"><div class="dwb" aria-hidden="true">${bars}</div><div class="dwm" aria-hidden="true">${ticks.join("")}</div></div>`;
+}
+
+/**
+ * cares: the person's own chat bubbles, one per care, each with how many
+ * times it came up.
+ */
+function caresVisual(ctx) {
+  const bubbles = ctx.stats.focus.cares.map(
+    (c, k) =>
+      `<span class="bub an pop" style="--i:${k + 1}">${bindSpan(ctx, `focus.cares.${c.id}.label`, "text", { cls: "bl" })}<span class="bx">×${bindSpan(ctx, `focus.cares.${c.id}.messages`)}</span></span>`,
+  );
+  return `<div class="bubs">${bubbles.join("")}</div>`;
+}
+
+/**
  * stack: one bar per layer any pull request touched, the biggest first, each
  * growing in turn (kit stagger `--i`), its share bound. Widths are against
  * the top layer's, so the top bar fills the row.
@@ -6046,6 +6272,9 @@ const KIND_MODE = {
   eras: "light",
   persona: "dark",
   contributions: "dark",
+  focus: "light",
+  deep: "dark",
+  cares: "light",
   "dual-shift": "dark",
   "night-run": "dark",
   stack: "dark",
@@ -6066,6 +6295,9 @@ const BOUND_COPY_KINDS = new Set([
   "dual-shift",
   "night-run",
   "stack",
+  "focus",
+  "deep",
+  "cares",
 ]);
 
 /** The noun for a count: one form for exactly 1, the other for anything else. */
@@ -6205,6 +6437,48 @@ function kindDefaults(kind, stats, slide, buildIndex) {
           count("contributions.best_day.count") > 1
             ? " Your best day: {{contributions.best_day.count}} on {{contributions.best_day.label|text}}."
             : ""
+        }`,
+      };
+    }
+    case "focus": {
+      const f = needFocus(stats, "focus", (x) => x.themes.length > 0);
+      return {
+        lead: "With agents writing the code, you chose the problems.",
+        number: { stat: "focus.sessions" },
+        sentence: `${countNoun(count("focus.sessions"), "session", "sessions")} you started with an agent this year. ${
+          f.themes.length === 1
+            ? "This one drew you in most."
+            : "These drew you in most."
+        }`,
+      };
+    }
+    case "deep": {
+      const d = needFocus(stats, "deep", (x) => Boolean(x.deep)).deep;
+      const span =
+        d.streak_current && d.streak_weeks >= 2
+          ? ", in every one of the last {{focus.deep.streak_weeks}} weeks"
+          : d.weeks_active >= 2
+            ? ", across {{focus.deep.weeks_active}} weeks"
+            : "";
+      const thread =
+        d.longest_session_messages >= 5
+          ? d.longest_session_days > 1
+            ? " Your longest thread ran {{focus.deep.longest_session_messages}} messages over {{focus.deep.longest_session_days}} days."
+            : " Your longest thread ran {{focus.deep.longest_session_messages}} messages in a single day."
+          : "";
+      return {
+        lead: "Where you went deepest: {{focus.deep.label|text}}.",
+        number: { stat: "focus.deep.messages" },
+        sentence: `${countNoun(d.messages, "message", "messages")} to your agents about it${span}.${thread}`,
+      };
+    }
+    case "cares": {
+      const c = needFocus(stats, "cares", (x) => x.cares.length > 0).cares;
+      return {
+        lead: "And what you cared about came out in what you asked.",
+        number: { stat: `focus.cares.${c[0].id}.messages` },
+        sentence: `${countNoun(c[0].messages, "time", "times")} “{{focus.cares.${c[0].id}.label|text}}” came up in what you asked.${
+          c.length > 1 ? " And what else you kept asking:" : ""
         }`,
       };
     }
@@ -6371,6 +6645,12 @@ function defaultCaption(kind, stats, build) {
       return "$ whoami --builder-type";
     case "contributions":
       return "// contributions in {{year|text}}";
+    case "focus":
+      return "// what you pointed your agents at";
+    case "deep":
+      return "// where you went deep";
+    case "cares":
+      return "// what you kept asking";
     case "dual-shift":
       return "// day + night shift";
     case "night-run":
@@ -6547,8 +6827,8 @@ function slideHtml(ctx, slide, i, total) {
   const number =
     slide.number === null ? null : (slide.number ?? defaults.number);
   // Every number on these slides is bound: a total someone typed could pass
-  // for GitHub's, a share for the stack split's, or a count of the person's
-  // nights.
+  // for GitHub's, a share for the stack split's, a count of the person's
+  // own messages, or of their nights.
   if (BOUND_COPY_KINDS.has(kind))
     for (const [field, text] of [
       ["lead", lead],
@@ -6644,6 +6924,15 @@ function slideHtml(ctx, slide, i, total) {
       break;
     case "contributions":
       vis = contributionsVisual(ctx);
+      break;
+    case "focus":
+      vis = focusVisual(ctx);
+      break;
+    case "deep":
+      vis = deepVisual(ctx);
+      break;
+    case "cares":
+      vis = caresVisual(ctx);
       break;
     case "dual-shift":
       vis = dualShiftVisual(ctx);
@@ -8115,16 +8404,54 @@ function loadAuditInputs(options) {
   return { stats, manifest, mediaManifest, sizeCapBytes };
 }
 
+/**
+ * Run files that never leave this machine. A deck or video folder that
+ * holds one is refused by audit, video and publish: it would travel with
+ * the folder when the person shares or hosts it.
+ */
+export const LOCAL_ONLY_FILES = Object.freeze([AGENT_HISTORY_FILE, FOCUS_FILE]);
+const LOCAL_ONLY_WHY = {
+  [AGENT_HISTORY_FILE]: "holds your own messages to your agents",
+  [FOCUS_FILE]: "holds the patterns your themes were matched with",
+};
+
+/** One finding per local-only file found in any of `dirs`. */
+export function localOnlyFindings(...dirs) {
+  const findings = [];
+  for (const dir of uniq(dirs.filter(Boolean)))
+    for (const name of LOCAL_ONLY_FILES)
+      if (fs.existsSync(path.join(dir, name)))
+        findings.push({
+          check: "leak",
+          rule: "local-only-file",
+          where: path.basename(dir),
+          match: name,
+          detail: `${name} ${LOCAL_ONLY_WHY[name]} and stays on this machine: move it out of this folder (it belongs in the run folder)`,
+        });
+  return findings;
+}
+
+/** Adds the local-only findings for `dirs` to an audit result. */
+function withLocalOnly(result, dirs) {
+  const extra = localOnlyFindings(...dirs);
+  return extra.length
+    ? { ...result, ok: false, findings: [...result.findings, ...extra] }
+    : result;
+}
+
 /** File-based audit for the CLI. */
 export function audit(options = {}) {
   if (!options.html || !options.stats)
     throw new WrappedError(
       "audit needs --html <index.html> and --stats <deck-stats.json>",
     );
-  return auditDeck({
-    html: fs.readFileSync(options.html, "utf8"),
-    ...loadAuditInputs(options),
-  });
+  return withLocalOnly(
+    auditDeck({
+      html: fs.readFileSync(options.html, "utf8"),
+      ...loadAuditInputs(options),
+    }),
+    [path.dirname(path.resolve(options.html))],
+  );
 }
 
 // --------------------------------------------------------------------- media
@@ -9063,7 +9390,9 @@ export async function video(options = {}, deps = {}) {
   const htmlBytes = fs.readFileSync(options.html);
   const html = htmlBytes.toString("utf8");
   const inputs = loadAuditInputs(options);
-  const deckAudit = auditDeck({ html, ...inputs });
+  const deckAudit = withLocalOnly(auditDeck({ html, ...inputs }), [
+    path.dirname(path.resolve(options.html)),
+  ]);
   if (!deckAudit.ok)
     return { ok: false, stage: "deck", findings: deckAudit.findings };
   const slides = readSlides(html);
@@ -9538,6 +9867,11 @@ export async function publish(options = {}, deps = {}) {
     const guess = path.join(path.dirname(distDir), DEFAULT_VIDEOS_DIR);
     if (isDir(guess)) videosDir = guess;
   }
+  // Only fixed names are uploaded, but a folder holding a local-only file is
+  // one the person may share by hand next: refuse it, sending nothing.
+  const localOnly = localOnlyFindings(distDir, videosDir);
+  if (localOnly.length)
+    return { ok: false, stage: "deck", findings: localOnly };
   const notices = [];
   const media = {};
   const webCopies = [];
@@ -10026,7 +10360,9 @@ const BOOLEAN_FLAGS = new Set([
   "new",
   "new-music",
 ]);
-const REPEATABLE = new Set(["group", "layer", "add"]);
+const REPEATABLE = new Set(["group", "layer", "add", "agent-history"]);
+/** Flags that stand alone or take a value: `--agent-history [file.jsonl]`. */
+const OPTIONAL_VALUE = new Set(["agent-history"]);
 
 export function parseArgs(argv) {
   const positional = [];
@@ -10042,6 +10378,11 @@ export function parseArgs(argv) {
     let value;
     if (eq > 0) value = arg.slice(eq + 1);
     else if (BOOLEAN_FLAGS.has(key)) value = true;
+    else if (
+      OPTIONAL_VALUE.has(key) &&
+      (argv[i + 1] === undefined || argv[i + 1].startsWith("--"))
+    )
+      value = true;
     else {
       value = argv[i + 1];
       if (value === undefined || value.startsWith("--"))
@@ -10060,7 +10401,7 @@ export const USAGE = `code_wrapped.mjs <command> [options]
   collect   --out <run-dir> [--year YYYY] [--cutoff MM-DD] [--dirs a,b] [--repos o/r,..]
             [--gh | --gh-fixture f.json | --stats-export f.json [--contributions]] [--fresh] [--author emails,handles] [--timezone tz]
             [--group name=selector[:full|generalized|metrics-only]]... [--default-privacy mode]
-            [--redact-terms a,b] [--layer '<glob>=<layer>']...
+            [--redact-terms a,b] [--layer '<glob>=<layer>']... [--agent-history [export.jsonl]]...
   sanitize  --run-dir <dir> [--split-by-group]
   media     --run-dir <dir> [--max-per-build 3] [--approve id,id] [--gh-fixture f.json | --stats-export f.json]
             [--add build=file[,build=file]]...   (your own png, jpg, webp, gif, mp4, webm or mov)
@@ -10110,14 +10451,18 @@ export async function runCli(argv, io = {}, deps = {}) {
         return 0;
       }
       case "collect": {
-        const raw = collect(options, deps);
+        const raw = collect(options, {
+          log: (l) => stderr.write(`${l}\n`),
+          ...deps,
+        });
         say(
-          `Wrote ${path.join(options.out, "raw_context.json")} (local only): ${raw.repos.length} repos, ${raw.prs.length} merged PRs, ${raw.commits.length} commits, ${raw.builds.length} candidate builds, ${raw.contributions ? `${raw.contributions.total} GitHub contributions, ` : ""}cutoff ${raw.cutoff}.`,
+          `Wrote ${path.join(options.out, "raw_context.json")} (local only): ${raw.repos.length} repos, ${raw.prs.length} merged PRs, ${raw.commits.length} commits, ${raw.builds.length} candidate builds, ${raw.contributions ? `${raw.contributions.total} GitHub contributions, ` : ""}cutoff ${raw.cutoff}.${raw.agent_history ? ` Wrote ${path.join(options.out, AGENT_HISTORY_FILE)} (local only): ${raw.agent_history.messages} of your messages to agents in ${raw.agent_history.sessions} sessions.` : ""}`,
         );
         return 0;
       }
       case "sanitize": {
         const result = sanitize(options);
+        for (const w of result.warnings) stderr.write(`warning: ${w}\n`);
         for (const e of result.editions) {
           say(`edition ${e.slug}: ${e.scope_line} -> ${e.dir}`);
           for (const w of e.warnings ?? [])

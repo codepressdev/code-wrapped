@@ -11,7 +11,7 @@ Turn a year of commits and merged pull requests into a story the person wants to
 Everything runs on this machine. Raw data never leaves it. What the person shares are the videos and the deck; with their yes, `publish` puts those two online at a link (step 8, Share a link).
 
 ```
-discover → collect → sanitize → media → (read the person, write stories.json) → render → audit → video → (publish)
+discover → collect → (write focus.json) → sanitize → media → (read the person, write stories.json) → render → audit → video → (publish)
 ```
 
 All commands live in one script with no dependencies (Node 24 or newer):
@@ -86,6 +86,43 @@ node "$W" sanitize --run-dir ./wrapped-run          # add --split-by-group for e
 
 Check the YTD comparison makes sense: prior years are counted through the same month and day.
 
+### Agent history (opt-in)
+
+With agents writing much of the code, what someone chose to work on says more than their style of code. With the person's yes, add `--agent-history` to `collect`. It reads their own messages to their coding agents for the year, from every source it is given, and merges them into one year:
+
+- **Claude Code** on this machine: `~/.claude/projects/*/*.jsonl` (or `$CLAUDE_CONFIG_DIR`);
+- **Codex** on this machine: `~/.codex/sessions/**/*.jsonl` (or `$CODEX_HOME`);
+- **export files**: `--agent-history <file.jsonl>`, repeatable, for history this machine does not hold (another machine, or a CodePress App export of cloud and Orchestrator history). One JSON object per line:
+
+```json
+{
+  "v": 1,
+  "type": "message",
+  "at": "2026-03-04T10:15:00Z",
+  "session": "<opaque id>",
+  "source": "<where it came from>",
+  "text": "<the person's own words>"
+}
+```
+
+A line without `type` is a message. Lines of other types (`session`, `usage`) are left for other readers. A line that is not version 1, or a message with no `at`, `session` or `text`, is skipped.
+
+```bash
+node "$W" collect --out ./wrapped-run --year 2026 --gh … \
+  --agent-history --agent-history ~/Downloads/agent-history.jsonl
+```
+
+Only the words the person typed are kept: no tool results, meta or system notices, turns a harness wrote (task notifications, hook feedback, image attachments), command wrappers or resumed-session summaries, and nothing that looks like a machine brief (starting "You are", over 4,000 characters, or a known platform notice). Identical text counts once within a session, and once across sources when two sources saw the same message. `collect` writes `agent_history.json` in the run folder, and `raw_context.json` gets counts only (`agent_history: {messages, sessions, first, last, by_week}`).
+
+**`agent_history.json` is local only**, like `raw_context.json`: it holds the person's own words. Never paste it into chat, a deck, a commit or an issue. `render` never reads it. `audit`, `video` and `publish` refuse a deck or video folder that holds it (or `focus.json`).
+
+Then, in this order:
+
+1. Read `agent_history.json` (a sample across the year, not only the latest) and write `<run>/focus.json`: up to 8 `themes`, the `deep` one, and up to 5 `cares`, each with a generic label and the regexes that find it. `references/story-catalog.md`, "Focus, deep and cares", has the format and the rules: cluster by the kind of problem, generic labels, no client or person names.
+2. Run `sanitize`. It counts each theme and care into `deck-stats.json` `focus` (sessions, messages, the deep theme's weekly bars and streak, the cares' counts), leaves out any seen in fewer than 3 sessions with a warning, and stops on a label that leaks, naming it. A public-only edition gets `focus: null`.
+
+If `focus.coverage.first_label` starts late in the year, the history here is not the whole year: ask for the person's other sources and add them before rendering. Never caveat the slides with a start date.
+
 ## 3. Media
 
 ```bash
@@ -119,6 +156,7 @@ Before writing a slide, work out what kind of builder this is and where they gen
 - **What they built:** the builds, how many and how big (`totals.shipped_builds`, `builds.<id>.pr_count`), the languages, the codebases, the share co-written with an agent.
 - **What kind of builder:** `stack`, which layers their merged pull requests touched (frontend, backend, infra, mobile, agents, data) and a suggested `kind` (`full-stack` or the top layer) that you may override from what shipped. It is null with too few pull requests with file paths; `sanitize` says how many had them.
 - **How they shipped:** the `cadence` block. Its `signals` are hints (`night-owl`, `steady`, `sprinter`, `second-shift`, `accelerating`, `marathoner`…), each with its threshold in "Fit the deck to the person" in `references/story-catalog.md`. A year of fewer than 10 units has none.
+- **What they chose to work on:** with an agent history, the `focus` block: the themes they spent their sessions on, where they went deep (`focus.deep`) and what they kept asking (`focus.cares`). With agents writing much of the code, these tell more than code style.
 - **What their patterns say:** the `patterns` block. `dual_shift_days` and `dual_shift_pct` (days with daytime work and a return after 9 pm), `night_run` (the longest run of late nights, and the one quiet night inside it), `biggest_day`, `focus` (how much of the work the top builds hold, the typical change size) and `eras` (the four quarters, the peak and the pace from the first to the last).
 - **Where they stand:** `ytd.pace` against earlier years, and `benchmark` (an upper bound on how many GitHub accounts could match their count, from GitHub Octoverse). The benchmark is a flex for true outliers only: a default deck shows it at a bound of 5% or under. Above that, leave it out and say nothing about a global standing.
 
@@ -158,7 +196,7 @@ Read `references/story-catalog.md` before writing. It has the five-act arc, the 
 
 1. **Act I, the opening hook.** The opener you draw, then the hook you inferred in step 4: the year-to-date jump (`ytd`), the global standing (`benchmark`, outliers only), or a `custom` slide on craft, focus or momentum.
 2. **Act II, the capabilities built.** One to three `build` slides, each a capability, product or unlock synthesized from a cluster of related pull requests, then `more` for the rest (`shipped` may lead into them).
-3. **Act III, the behavioural mirror.** Two or three clues about how they work: `eras`, then the sharpest of `hour`, `dual-shift` (the days with a day shift and a night shift), `night-run` (the longest run of late nights), `streak`, `week`, `agents` or a `custom` plot twist built from `patterns.*`. Write each as **Setup → Reveal**: the lead sets up a question, the number and sentence answer it ("Your team saw you by day." → "11 pm is when you merged most.").
+3. **Act III, the behavioural mirror.** Two or three clues about how they work: `eras`, then the sharpest of `hour`, `dual-shift` (the days with a day shift and a night shift), `night-run` (the longest run of late nights), `streak`, `week`, `agents`, `focus`, `deep`, `cares` or a `custom` plot twist built from `patterns.*`. With an agent history, prefer `focus`, `deep` and `cares` over code-style slides (`languages`). Write each as **Setup → Reveal**: the lead sets up a question, the number and sentence answer it ("Your team saw you by day." → "11 pm is when you merged most.").
 4. **Act IV, the Builder Archetype.** The `persona` slide pays off the clues: your label as its title, your line under it, two or three bound proof `pills`.
 5. **Act V, the trophy.** The `receipt`, which wears the archetype and your badge in its banner, ready to screenshot and post.
 
@@ -312,7 +350,7 @@ Then give the path to `index.html`, say which edition it is and what privacy eac
 - hosted at a web address, the deck shows a Share button beside pause that opens the phone's share sheet or copies the page's address; opened as a file, it has none;
 - put online with `publish`, it also shows a Download video button beside Share, offering the vertical cut, the 20-second cut and the feed cut;
 - the file works offline and can be hosted anywhere as a static page;
-- only the files from `video`, `index.html` and `favicon.svg` are meant to be shared: `raw_context.json`, `stats-export.json`, `.collect-cache/`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done. `.wrapped-publish.json` and `.wrapped-publish-copies/`, which `publish` writes next to `index.html`, stay here too: the first holds the key that updates the link, the second the web copies a rerun uploads again.
+- only the files from `video`, `index.html` and `favicon.svg` are meant to be shared: `raw_context.json`, `agent_history.json`, `focus.json`, `stats-export.json`, `.collect-cache/`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done. `.wrapped-publish.json` and `.wrapped-publish-copies/`, which `publish` writes next to `index.html`, stay here too: the first holds the key that updates the link, the second the web copies a rerun uploads again.
 
 ### Share a link
 
