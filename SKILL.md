@@ -152,13 +152,13 @@ Treat each persona as a starting point to adapt. Tell the person the archetype y
 
 ## 5. Write the stories
 
-Read `references/story-catalog.md` before writing. It has the five-act arc, the slide kinds to pick from (with at most 3 `build` slides), how to fit them to the persona, how to tell each build as a capability, the visual options and the confidentiality rewriting rules.
+Read `references/story-catalog.md` before writing. It has the five-act arc, the slide kinds to pick from (with at most 3 `build` slides), how to fit them to the persona, how to tell each build as a capability, how to tell a developer's own story when one product held most of their year, the visual options and the confidentiality rewriting rules.
 
 **The 5-Act Self-Discovery Storyboard.** Each act makes the viewer want the next one:
 
 1. **Act I, the opening hook.** The opener you draw, then the hook you inferred in step 4: the year-to-date jump (`ytd`), the global standing (`benchmark`, outliers only), or a `custom` slide on craft, focus or momentum.
 2. **Act II, the capabilities built.** One to three `build` slides, each a capability, product or unlock synthesized from a cluster of related pull requests, then `more` for the rest (`shipped` may lead into them).
-3. **Act III, the behavioural mirror.** Two or three clues about how they work: `eras`, then the sharpest of `hour`, `streak`, `week`, `agents` or a `custom` plot twist built from `patterns.*`. Write each as **Setup → Reveal**: the lead sets up a question, the number and sentence answer it ("Your team saw you by day." → "11 pm is when you merged most.").
+3. **Act III, the behavioural mirror.** Two or three clues about how they work: `eras`, then the sharpest of `hour`, `dual-shift` (the days with a day shift and a night shift), `night-run` (the longest run of late nights), `streak`, `week`, `agents` or a `custom` plot twist built from `patterns.*`. Write each as **Setup → Reveal**: the lead sets up a question, the number and sentence answer it ("Your team saw you by day." → "11 pm is when you merged most.").
 4. **Act IV, the Builder Archetype.** The `persona` slide pays off the clues: your label as its title, your line under it, two or three bound proof `pills`.
 5. **Act V, the trophy.** The `receipt`, which wears the archetype and your badge in its banner, ready to screenshot and post.
 

@@ -6,13 +6,13 @@ How to turn `deck-stats.json` into a deck people finish and share. Read this bef
 
 A good deck works like a recap you keep tapping through to learn more about yourself: each slide answers one question and raises the next. Tell the year in five acts:
 
-| Act | What it does           | The viewer thinks          | Slides it usually holds                                                                       |
-| --- | ---------------------- | -------------------------- | --------------------------------------------------------------------------------------------- |
-| I   | The opening hook       | "Wait, how much?"          | `opener`, then the hook you inferred: `ytd`, `benchmark`, `contributions` or a `custom` slide |
-| II  | The capabilities built | "What did all that build?" | `shipped` (optional), 1–3 `build`, `more`, `releases`                                         |
-| III | The behavioural mirror | "It knows how I work."     | `eras`, then the sharpest of `hour`, `streak`, `week`, `agents`, `stack` or a `custom` clue   |
-| IV  | The Builder Archetype  | "That's who I am."         | `persona`                                                                                     |
-| V   | The trophy             | "I'm posting this."        | `receipt`, wearing the archetype                                                              |
+| Act | What it does           | The viewer thinks          | Slides it usually holds                                                                                                |
+| --- | ---------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| I   | The opening hook       | "Wait, how much?"          | `opener`, then the hook you inferred: `ytd`, `benchmark`, `contributions` or a `custom` slide                          |
+| II  | The capabilities built | "What did all that build?" | `shipped` (optional), 1–3 `build`, `more`, `releases`                                                                  |
+| III | The behavioural mirror | "It knows how I work."     | `eras`, then the sharpest of `hour`, `dual-shift`, `night-run`, `streak`, `week`, `agents`, `stack` or a `custom` clue |
+| IV  | The Builder Archetype  | "That's who I am."         | `persona`                                                                                                              |
+| V   | The trophy             | "I'm posting this."        | `receipt`, wearing the archetype                                                                                       |
 
 The arc is the shape; you choose what fills it. Read the person first (step 4 of `SKILL.md`) and infer from their activity and what shipped where they genuinely shine: the hook, how many slides each act needs and which clues are sharpest. A focused or quiet year often tells best in 6 to 8 slides; a rich year with several eras in 9 to 11. Two builders should get decks of different shapes.
 
@@ -54,6 +54,8 @@ Every slide is a developer artifact on one shared system: the theme's dark or li
 | III | `week`          | The biggest week.                                                                                             | `biggest_week.count`                                                     | a day-by-day merge chart                                                                                                                                  |
 | III | `weekday`       | The shipping day.                                                                                             | `weekday.top_name`                                                       | a monospace histogram with gradient bars                                                                                                                  |
 | III | `hour`          | The peak hour, and how much landed late at night.                                                             | `hours.peak_hour`                                                        | a 24-hour histogram and "your cron: `0 <hour> * * <day>`"                                                                                                 |
+| III | `dual-shift`    | The days with a day shift and a night shift: daytime work, then back after 9 pm the same evening.             | `patterns.dual_shift_days`                                               | the 24-hour histogram, the day hours in the first accent and 9 pm to 4 am in the second, growing hour by hour over "day" and "night" markers              |
+| III | `night-run`     | The longest run of late nights, and how few of its nights were quiet.                                         | `patterns.night_run.nights`                                              | a moon over one cell per day of the run, the late nights lighting in order and the quiet ones left dim                                                    |
 | III | `agents`        | How much was co-written with an AI agent.                                                                     | `agents.share_pct`                                                       | `Co-authored-by:` trailers per agent and a split bar                                                                                                      |
 | III | `languages`     | The top language, and the runner-up.                                                                          | `languages.top_share_pct`                                                | editor tabs `main.<ext>` and a bar in each language's colour                                                                                              |
 | III | `stack`         | What kind of builder: full stack, frontend, backend, infra, mobile, agents or data.                           | `stack.top.share_pct`                                                    | one bar per layer touched, biggest first, growing in turn, each share bound                                                                               |
@@ -66,6 +68,12 @@ Years in `ytd.not_collected` were never collected (a stats export that starts la
 `benchmark` needs `benchmark.top_pct_bound`: `render` refuses the slide when it is null (a year under 10 units). The bound is honest and only errs high, and the slide shows it plainly; ask for it only when it is a flex.
 
 `contributions` needs `contributions` in `deck-stats.json`: the account's GitHub contribution calendar, which `collect --gh` reads by default and `collect --stats-export` only with `--contributions`. It counts everything the profile graph counts (commits, pull requests, reviews, issues, private work), so it is usually far bigger than the merged pull requests the rest of the deck counts: say "contributions on GitHub", never "merged pull requests". `render` refuses the slide, saying why, when the field is null: no calendar was collected, or the edition is public-only and the calendar counts private work (the Public edition never holds private work, not even as a count). Every number on it is bound; a typed one is refused. No default deck shows it: add `{ "kind": "contributions" }` when the graph is the flex (a long, dense year), usually right after the opener.
+
+`dual-shift` needs `patterns.dual_shift_days`: `render` refuses the slide when it is null or 0, or when `deck-stats.json` predates it. Its default lead is "Your team saw you by day. After dark, you came back."; the number is the dual-shift days and the sentence adds their share of the active days. The histogram reads the same per-hour counts as `hour`, so pick one of the two unless both tell something new.
+
+`night-run` needs `patterns.night_run` and its `map` (one 0 or 1 per day of the run): `render` refuses the slide when the year has no run of 7 or more late nights (a year of fewer than 10 units has none), or when `deck-stats.json` was written before the map existed (run `sanitize` again). Its default lead starts from `{{patterns.night_run.start_label|text}}`; the number is the late nights and the sentence is "of {{patterns.night_run.days}} nights, through {{patterns.night_run.end_label|text}}.".
+
+On `contributions`, `dual-shift` and `night-run` every number in the lead and sentence is bound: `render` refuses a typed one and names the field.
 
 `stack` needs `stack` in `deck-stats.json`: which layers each merged pull request in the year touched, from the paths of its files (the gh source's first 40 files, a stats export's files, a local squash commit's numstat). A pull request counts once in each layer it touched, so the shares are of the pull requests with paths and can add up past 100%. `stack.kind` is a suggestion: `full-stack` when frontend and backend each reach 25%, else the top layer. Override it with your own `lead` when what shipped says otherwise (a backend-heavy year that launched a whole product can still be "Full stack."). The default lead is "So what kind of builder are you?" and the kind's answer ("Full stack.", "Frontend at heart."…), and the default sentence binds the top two shares, naming the second layer only when it holds 10% or more of the pull requests (`STACK_SECOND_MIN_PCT`); below that it ends with the top layer alone. Every number on the slide is bound; a typed one is refused. `stack` is null when fewer than 50 pull requests, or fewer than 20% of them, had paths (a commit-counted year, a stats export without detail, local merge commits), and `sanitize` warns with how many had them; `render` refuses the slide then. It holds counts and layer ids only, the same in every privacy mode: no path or repo name ever reaches it. No default deck shows it: add `{ "kind": "stack" }` to Act III when the split is a clear answer to "what kind of builder?".
 
@@ -238,6 +246,8 @@ Each block is the `visual.html` of an opener; its first line names the `title` i
 </div></div>
 ```
 
+**An idea, not a template · One lane became many.** For a year that started as one thing and branched out (one product at first, then its tools, its platform and the agents around it), draw a single gradient lane at the top that splits into a lane for each codebase or each kind of work by the bottom: `k-draw` strokes staggered with `--i`, a short `k-mut` label beside each lane from the build tracks (`{{builds.b1.track|text}}`), and the count of lanes bound (`{{totals.codebases}}`). Draw it your own way for the person; it works best when the split really happened in their year.
+
 ## Fit the deck to the person
 
 `deck-stats.json` has a `cadence` block and a `patterns` block, and step 4 of `SKILL.md` turns them, with what shipped, into a **persona**: a two- to four-word Builder Archetype ("The Second Shift", "The Deep-Craft Architect") and one sentence. Use it to choose the hook, the slides, their order and their emphasis. Everything here is a suggestion to adapt: mix two personas, swap a slide, or ignore a signal that does not ring true for what they built. The arc stays (opener first, receipt last, at most 3 `build` slides); everything inside it is yours to infer.
@@ -278,28 +288,28 @@ Ratios, the night run and the eras' pace are `null` in a year of fewer than 10 u
 
 ### Signals and the slides they suggest
 
-| Signal            | Set when                                                               | Slides that lead or matter                                               | Leave out or shrink                                |
-| ----------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------- |
-| `night-owl`       | 30% or more landed 9 pm to 4 am                                        | `hour` early in Act III; an opener drawn at night                        | `weekday` unless it adds something                 |
-| `early-bird`      | 20% or more landed 5 to 9 am                                           | `hour`, told as the morning shift                                        | `weekday` unless it adds something                 |
-| `weekend-builder` | 35% or more landed on Saturday or Sunday                               | `weekday` (Saturday or Sunday on top)                                    | `week`                                             |
-| `steady`          | something merged in 75% or more of the weeks                           | `streak`, then `ytd`                                                     | `week`: one big week is a different story          |
-| `sprinter`        | the busiest 4 weeks hold 40% or more of the year                       | `week` early in Act III, then `releases` or `ytd`                        | `streak` and `weekday`: a rhythm they did not keep |
-| `launcher`        | the 3 biggest builds hold half or more of the pull requests            | all 3 `build` slides, a `before-after`, `releases`                       | `more` when it has little, most charts             |
-| `release-machine` | a release every 7 days or more often                                   | `releases` right after the builds                                        | `ytd` when the pace is flat                        |
-| `agent-paired`    | 40% or more co-written with an AI agent                                | `agents` in Act III                                                      | nothing: it pairs with any other                   |
-| `polyglot`        | 4 or more languages with at least 10% of the lines each                | `languages`                                                              | nothing                                            |
-| `deep-focus`      | one codebase holds 80% or more of the year                             | `build` slides, `streak`, a craft hook from `patterns.focus`             | `codebases`                                        |
-| `many-projects`   | 6 or more codebases, none with half the year                           | `codebases`, `more` with many chips                                      | a third `build` slide if they are small            |
-| `second-shift`    | daytime work and a return after 9 pm on 25% or more of the active days | a `custom` clue from `patterns.dual_shift_days` or the night run, `hour` | `weekday`                                          |
-| `accelerating`    | the last begun quarter ran at twice the first's pace or more           | `eras` leads Act III; a momentum hook                                    | `week` when one week repeats the climb             |
-| `marathoner`      | a streak of 30 days or more with something landed every day            | `streak` leads Act III                                                   | `weekday`                                          |
+| Signal            | Set when                                                               | Slides that lead or matter                                       | Leave out or shrink                                |
+| ----------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------- |
+| `night-owl`       | 30% or more landed 9 pm to 4 am                                        | `hour` or `night-run` early in Act III; an opener drawn at night | `weekday` unless it adds something                 |
+| `early-bird`      | 20% or more landed 5 to 9 am                                           | `hour`, told as the morning shift                                | `weekday` unless it adds something                 |
+| `weekend-builder` | 35% or more landed on Saturday or Sunday                               | `weekday` (Saturday or Sunday on top)                            | `week`                                             |
+| `steady`          | something merged in 75% or more of the weeks                           | `streak`, then `ytd`                                             | `week`: one big week is a different story          |
+| `sprinter`        | the busiest 4 weeks hold 40% or more of the year                       | `week` early in Act III, then `releases` or `ytd`                | `streak` and `weekday`: a rhythm they did not keep |
+| `launcher`        | the 3 biggest builds hold half or more of the pull requests            | all 3 `build` slides, a `before-after`, `releases`               | `more` when it has little, most charts             |
+| `release-machine` | a release every 7 days or more often                                   | `releases` right after the builds                                | `ytd` when the pace is flat                        |
+| `agent-paired`    | 40% or more co-written with an AI agent                                | `agents` in Act III                                              | nothing: it pairs with any other                   |
+| `polyglot`        | 4 or more languages with at least 10% of the lines each                | `languages`                                                      | nothing                                            |
+| `deep-focus`      | one codebase holds 80% or more of the year                             | `build` slides, `streak`, a craft hook from `patterns.focus`     | `codebases`                                        |
+| `many-projects`   | 6 or more codebases, none with half the year                           | `codebases`, `more` with many chips                              | a third `build` slide if they are small            |
+| `second-shift`    | daytime work and a return after 9 pm on 25% or more of the active days | `dual-shift`, then `night-run` when the year has one; `hour`     | `weekday`                                          |
+| `accelerating`    | the last begun quarter ran at twice the first's pace or more           | `eras` leads Act III; a momentum hook                            | `week` when one week repeats the climb             |
+| `marathoner`      | a streak of 30 days or more with something landed every day            | `streak` leads Act III                                           | `weekday`                                          |
 
 With no signals, or ones that do not fit what they built, follow the arc's usual order and choose by which stats are striking. When two signals pull opposite ways (a `steady` builder whose busiest week is huge), pick the one that is truer to how they talk about their year, or ask them.
 
-### Three decks for three people
+### Four decks for four people
 
-The same arc, three different shapes. Each persona is written in the agent's own words; the stats only pointed the way.
+The same arc, four different shapes. Each persona is written in the agent's own words; the stats only pointed the way.
 
 **1 · "The Second Shift"**: a high-volume outlier (signals `second-shift`, `accelerating`, `agent-paired`; `benchmark.top_pct_bound` of 1). Line: "Full speed with your team by day, then back after dark for your boldest builds." Badge: `"Top <{{benchmark.top_pct_bound|text}}%"`. 11 slides:
 
@@ -341,6 +351,64 @@ Left out: `benchmark` and `ytd` (volume is a different story from this one), `mo
 7. `receipt`
 
 Left out: `ytd` (a flat pace says little), `streak` and `weekday` (a rhythm they did not keep), `agents`, `languages`.
+
+**4 · "The Night Shift Conductor"**: a founder whose one product dominated the year (signals `deep-focus`, `second-shift`, `accelerating`, `agent-paired`). Most of the work went into the company's product, so the deck is told as what they built and how they work (see [Telling a developer's own story](#telling-a-developers-own-story)). Line: "You built the product by day, then came back most nights for the tools that build it." Badge: `"dual-shift {{patterns.dual_shift_days}}d"`. 11 slides:
+
+1. `opener`: one lane became many (see the opener ideas above), the lanes labelled with what they built.
+2. `contributions`: everything they did on GitHub, the hook for a long, dense year.
+3. `ytd`: lead "And the pace kept climbing."
+4. `build`: a capability they made for the people who use the product.
+5. `build`: a capability they made for the developers and agents who build it.
+6. `eras`: lead "Your year came in chapters."
+7. `dual-shift`: the default lead, "Your team saw you by day. After dark, you came back."
+8. `night-run`: lead "From {{patterns.night_run.start_label|text}}, the night shift became a habit."
+9. `week`: lead "Then one week, everything landed."
+10. `persona`, pills `dual-shift {{patterns.dual_shift_days}}d` and `{{patterns.night_run.nights}} late nights`.
+11. `receipt`
+
+Left out: `benchmark` (the volume is the company's as much as theirs), `more` (two capabilities tell it), `hour` (`dual-shift` draws the same hours), `streak` and `weekday`. As `stories.json`, with every number bound:
+
+```worked-deck
+{
+  "persona": {
+    "label": "The Night Shift Conductor",
+    "line": "You built the product by day, then came back most nights for the tools that build it.",
+    "badge": "dual-shift {{patterns.dual_shift_days}}d"
+  },
+  "slides": [
+    { "kind": "opener" },
+    { "kind": "contributions" },
+    { "kind": "ytd", "lead": "And the pace kept climbing." },
+    {
+      "kind": "build",
+      "build": "b1",
+      "lead": "You built a way for every customer to set up on their own.",
+      "sentence": "pull requests, {{builds.b1.span_label|text}}."
+    },
+    {
+      "kind": "build",
+      "build": "b2",
+      "lead": "You gave your agents a pipeline that checks their own work.",
+      "sentence": "pull requests, {{builds.b2.span_label|text}}."
+    },
+    { "kind": "eras", "lead": "Your year came in chapters." },
+    { "kind": "dual-shift" },
+    {
+      "kind": "night-run",
+      "lead": "From {{patterns.night_run.start_label|text}}, the night shift became a habit."
+    },
+    { "kind": "week", "lead": "Then one week, everything landed." },
+    {
+      "kind": "persona",
+      "pills": [
+        "dual-shift {{patterns.dual_shift_days}}d",
+        "{{patterns.night_run.nights}} late nights"
+      ]
+    },
+    { "kind": "receipt" }
+  ]
+}
+```
 
 ### The persona slide
 
@@ -397,6 +465,18 @@ Then read the lead aloud. If it would not make sense to someone outside the team
 ### Before → after
 
 When one change is easy to see (a redesign, a faster page, an error that is gone), use a `before-after` slide with two media ids: `"media": ["b3-1", "b3-2"]`. The visual wipes from the first to the second.
+
+## Telling a developer's own story
+
+Some years are mostly one product: a founder's company, or the one team someone works on all year. The deck can then drift into the company's story, its launches and its growth, and the person fades out of their own Wrapped. A few suggestions for keeping it theirs:
+
+- **Tell it as what they built.** Name each build as a capability they made: "You built a way for every customer to set up on their own", "You gave your agents a pipeline that checks their own work". The product is where it lives; the person is who made it.
+- **Keep the company's own milestones out.** Funding, customers, headcount, revenue and launch dates belong to the company, and `deck-stats.json` holds none of them anyway. A launch can still be a build when they built it: tell what they made for it.
+- **Let Act III be about how they work.** The clues that are only theirs carry most of the personal story: when they work (`hour`, `dual-shift`, `night-run`), how their pace changed (`ytd`, `eras`), what they leaned on (`agents`), their biggest week.
+- **Make the archetype about them.** The persona describes how they build ("The Night Shift Conductor"), and leaves what the company is to the company.
+- **Ask when unsure.** If it is not clear which builds they think of as theirs, ask them before writing the Act II leads.
+
+"The Night Shift Conductor" in [Four decks for four people](#four-decks-for-four-people) is a deck of this shape.
 
 ## Confidentiality rewriting (generalized groups)
 

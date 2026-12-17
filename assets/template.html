@@ -2104,6 +2104,116 @@
           opacity: 0;
         }
       }
+      /* dual-shift: the 24 hours, the day shift in the first accent and the
+         late nights in the second; the rest muted */
+      .ds-pnl,
+      .nr-pnl {
+        display: flex;
+        flex-direction: column;
+        gap: 0.6em;
+        height: min(100cqh, calc(var(--u) * 60));
+        font-size: min(calc(var(--u) * 3), 6cqh);
+      }
+      .bars24.ds-bars b {
+        background: color-mix(in srgb, var(--mut) 45%, transparent);
+        opacity: 1;
+      }
+      .bars24.ds-bars b.ds-day {
+        background: var(--a1);
+      }
+      .bars24.ds-bars b.ds-night {
+        background: var(--a2);
+      }
+      .ds-keys {
+        position: relative;
+        flex: none;
+        height: 2.6em;
+        color: var(--mut);
+      }
+      .ds-key {
+        position: absolute;
+        top: 0;
+        left: var(--x);
+        transform: translateX(-50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.3em;
+        line-height: 1;
+        white-space: nowrap;
+      }
+      .ds-key svg {
+        width: 1.1em;
+        height: 1.1em;
+      }
+      .ds-kday svg {
+        fill: var(--a1);
+        stroke: var(--a1);
+        stroke-width: 3;
+        stroke-linecap: round;
+      }
+      .ds-knight svg {
+        fill: var(--a2);
+      }
+      /* night-run: a moon over one cell per day of the run, each night with
+         late work lit in order over a dim grid */
+      .nr-pnl {
+        align-items: center;
+        justify-content: center;
+        gap: 1.2em;
+      }
+      .nr-moon {
+        flex: none;
+        width: 4.5em;
+        height: 4.5em;
+        fill: var(--a2);
+        filter: drop-shadow(0 0 0.8em var(--g2));
+      }
+      .nr-grid {
+        flex: 0 1 auto;
+        min-height: 0;
+        width: 100%;
+        display: flex;
+        justify-content: center;
+      }
+      .nr-grid .art {
+        width: 100%;
+        height: auto;
+        max-height: 100%;
+      }
+      .nr-off rect {
+        fill: color-mix(in srgb, var(--ink) 12%, transparent);
+      }
+      .nr-on {
+        fill: var(--a2);
+      }
+      /* on a short screen the moon sits beside the run, so the cells keep
+         the height */
+      @container (aspect-ratio > 2) {
+        .nr-pnl {
+          flex-direction: row;
+        }
+        .nr-moon {
+          width: auto;
+          height: 60%;
+          aspect-ratio: 1;
+        }
+        .nr-grid {
+          width: auto;
+          flex: 1 1 0;
+          height: 100%;
+          align-items: center;
+        }
+      }
+      .slide.on .nr-on {
+        animation: nr-lit 0.35s ease-out both;
+        animation-delay: calc(0.6s + var(--i, 0) * var(--nr-step, 0.02s));
+      }
+      @keyframes nr-lit {
+        from {
+          opacity: 0;
+        }
+      }
       /* month labels and the key are sized from the graph's own width, so a
          graph narrowed by a short slide keeps "Jul" and "Aug" (three weeks
          apart) a character clear of each other */

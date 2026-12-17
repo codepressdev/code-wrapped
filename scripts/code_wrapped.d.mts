@@ -466,6 +466,8 @@ export interface DeckPatterns {
     days: number;
     nights: number;
     quiet_nights: number;
+    /** One entry per day of the run, in order: 1 for a late night, 0 for a quiet one. */
+    map: Array<0 | 1>;
     start_label: string;
     end_label: string;
     /** The first quiet night, when a run of 21 days or more has 1–2 of them. */

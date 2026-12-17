@@ -3647,10 +3647,15 @@ function patternsOf({
       if (!nightShift.has(d)) quietDays.push(d);
     const standout =
       run.days >= NIGHT_RUN_QUIET_MIN_DAYS && quietDays.length > 0;
+    // One 0/1 per day of the run: a count, the same in every privacy mode.
+    const map = [];
+    for (let d = run.from; d <= run.to; d += 1)
+      map.push(nightShift.has(d) ? 1 : 0);
     nightRun = {
       days: run.days,
       nights: run.lit,
       quiet_nights: quietDays.length,
+      map,
       start_label: shortDate(dateFromDoy(year, run.from)),
       end_label: shortDate(dateFromDoy(year, run.to)),
       quiet_label: standout ? shortDate(dateFromDoy(year, quietDays[0])) : null,
@@ -5505,6 +5510,77 @@ function hourVisual(ctx) {
   return `<div class="pnl hrs an rise"><div class="bars24">${bars}</div><div class="ax"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div><div class="cron">your cron: <b>0 ${bindSpan(ctx, "hours.peak_hour", "int", { count: false })} * * ${escapeHtml(day || "*")}</b></div></div>`;
 }
 
+/** A crescent moon in a 40×40 box, for the night shift. */
+const MOON_PATH = "M26 5 A16 16 0 1 0 35 30 A13 13 0 0 1 26 5 Z";
+/** Late night runs 9 pm to 4 am, counted to the evening it began (as patterns). */
+const isNightHour = (h) => h >= 21 || h < 4;
+const isDayHour = (h) => h >= DAY_HOURS[0] && h < DAY_HOURS[1];
+
+/**
+ * dual-shift: the hour histogram the `hour` slide draws, from the same
+ * per-hour counts, with the day hours (9 am to 6 pm) in the first accent, the
+ * late-night hours (9 pm to 4 am) in the second and the rest muted; a day and
+ * a night marker under them. The bars grow in hour order with the kit's
+ * stagger, so seek() parks them anywhere and reduced motion shows them grown.
+ */
+function dualShiftVisual(ctx) {
+  const counts = ctx.stats.hours.counts;
+  const max = Math.max(1, ...counts);
+  const bars = counts
+    .map((n, h) => {
+      const shift = isDayHour(h)
+        ? " ds-day"
+        : isNightHour(h)
+          ? " ds-night"
+          : "";
+      return `<b class="an grow${shift}" style="--i:${h};--h:${Math.max(3, Math.round((n / max) * 100))}%"></b>`;
+    })
+    .join("");
+  // Each marker under the middle of its shift's evening hours.
+  const at = (h) => round1(((h + 0.5) / 24) * 100);
+  const mid = (DAY_HOURS[0] + DAY_HOURS[1] - 1) / 2;
+  // A sun and a moon mark the shifts, so they read without telling the two
+  // accents apart.
+  const sun = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="8"/><path d="M20 3v6M20 31v6M3 20h6M31 20h6M8 8l4 4M28 28l4 4M8 32l4-4M28 12l4-4"/></svg>`;
+  const moon = `<svg viewBox="0 0 40 40" aria-hidden="true"><path d="${MOON_PATH}"/></svg>`;
+  return `<div class="pnl ds-pnl an rise"><div class="bars24 ds-bars">${bars}</div><div class="ax"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div><div class="ds-keys"><span class="ds-key ds-kday" style="--x:${at(mid)}%">${sun}day</span><span class="ds-key ds-knight" style="--x:${at(22)}%">${moon}night</span></div></div>`;
+}
+
+/**
+ * night-run: a moon over one cell per day of the longest run of late nights,
+ * in day order, from patterns.night_run.map. Every cell is drawn dim; the
+ * nights with late work light over them in order, finishing by about 2 s of
+ * slide time, so seek(k, 0) shows the run unlit and reduced motion lit.
+ */
+function nightRunVisual(ctx) {
+  const map = ctx.stats.patterns.night_run.map;
+  const days = map.length;
+  const PITCH = 10;
+  const SIZE = 8;
+  // About two and a half times as wide as tall, never wider than the run.
+  const cols = Math.min(days, Math.max(7, Math.ceil(Math.sqrt(days * 2.5))));
+  const rows = Math.ceil(days / cols);
+  let base = "";
+  let lit = "";
+  let k = 0;
+  map.forEach((on, d) => {
+    const at = `x="${(d % cols) * PITCH}" y="${Math.floor(d / cols) * PITCH}" width="${SIZE}" height="${SIZE}" rx="2"`;
+    base += `<rect ${at}/>`;
+    if (on) {
+      lit += `<rect ${at} class="nr-on" style="--i:${k}"/>`;
+      k += 1;
+    }
+  });
+  // The lit nights share 1.4 s of stagger, so a long run ends by about 2 s.
+  const step = (1.4 / Math.max(1, k)).toFixed(4);
+  const grid = svgArt(
+    `0 0 ${cols * PITCH - (PITCH - SIZE)} ${rows * PITCH - (PITCH - SIZE)}`,
+    `<g class="nr-off">${base}</g><g style="--nr-step:${step}s">${lit}</g>`,
+  );
+  const moon = `<svg class="nr-moon" viewBox="0 0 40 40" aria-hidden="true"><path d="${MOON_PATH}"/></svg>`;
+  return `<div class="pnl nr-pnl an rise">${moon}<div class="nr-grid">${grid}</div></div>`;
+}
+
 /** agents: Co-authored-by trailers for each agent, and the split. */
 function agentsVisual(ctx) {
   const names = (ctx.stats.agents.names ?? []).slice(0, 3);
@@ -5970,6 +6046,8 @@ const KIND_MODE = {
   eras: "light",
   persona: "dark",
   contributions: "dark",
+  "dual-shift": "dark",
+  "night-run": "dark",
   stack: "dark",
   custom: "dark",
 };
@@ -5982,6 +6060,13 @@ function clip(text, max) {
 }
 
 export const SLIDE_KINDS = Object.keys(KIND_MODE);
+/** Kinds whose lead and sentence may hold no typed number, only bindings. */
+const BOUND_COPY_KINDS = new Set([
+  "contributions",
+  "dual-shift",
+  "night-run",
+  "stack",
+]);
 
 /** The noun for a count: one form for exactly 1, the other for anything else. */
 const countNoun = (n, one, many) => (Number(n) === 1 ? one : many);
@@ -6123,6 +6208,48 @@ function kindDefaults(kind, stats, slide, buildIndex) {
         }`,
       };
     }
+    case "dual-shift": {
+      const n = stats.patterns?.dual_shift_days;
+      if (!(typeof n === "number" && n > 0))
+        throw new WrappedError(
+          `stories.json asks for a dual-shift slide, but deck-stats.json has ${
+            typeof n === "number"
+              ? "no day with both daytime work and a return after 9 pm (patterns.dual_shift_days is 0)"
+              : "no patterns.dual_shift_days (re-run sanitize to write it)"
+          }; leave the slide out`,
+        );
+      return {
+        lead: "Your team saw you by day. After dark, you came back.",
+        number: { stat: "patterns.dual_shift_days" },
+        sentence: `${countNoun(n, "day", "days")} with a day shift and a night shift.${
+          typeof stats.patterns.dual_shift_pct === "number" &&
+          stats.patterns.dual_shift_pct > 0
+            ? " That’s {{patterns.dual_shift_pct|pct}} of the days you shipped."
+            : ""
+        }`,
+      };
+    }
+    case "night-run": {
+      const run = stats.patterns?.night_run;
+      if (!run)
+        throw new WrappedError(
+          `stories.json asks for a night-run slide, but deck-stats.json has no patterns.night_run: ${
+            stats.patterns
+              ? `no run of ${NIGHT_RUN_MIN_DAYS} or more late nights (with up to ${NIGHT_RUN_MAX_QUIET} quiet ones inside) in a year of ${CADENCE_MIN_UNITS} or more units`
+              : "this deck-stats.json has no patterns block (re-run sanitize)"
+          }; leave the slide out`,
+        );
+      if (!Array.isArray(run.map) || run.map.length !== run.days)
+        throw new WrappedError(
+          "stories.json asks for a night-run slide, but deck-stats.json's patterns.night_run has no map of its nights (it was written before the map existed): re-run sanitize to write it",
+        );
+      return {
+        lead: "From {{patterns.night_run.start_label|text}}, the night shift became a habit.",
+        number: { stat: "patterns.night_run.nights" },
+        sentence:
+          "of {{patterns.night_run.days}} nights, through {{patterns.night_run.end_label|text}}.",
+      };
+    }
     case "stack": {
       const st = stats.stack;
       if (!st || !st.top)
@@ -6244,6 +6371,10 @@ function defaultCaption(kind, stats, build) {
       return "$ whoami --builder-type";
     case "contributions":
       return "// contributions in {{year|text}}";
+    case "dual-shift":
+      return "// day + night shift";
+    case "night-run":
+      return "// the night shift";
     case "stack":
       return "// git diff --stat {{year|text}}";
     default:
@@ -6415,9 +6546,10 @@ function slideHtml(ctx, slide, i, total) {
   const sentence = slide.sentence ?? defaults.sentence;
   const number =
     slide.number === null ? null : (slide.number ?? defaults.number);
-  // Every number on the contributions and stack slides is bound: a total
-  // someone typed could pass for GitHub's, a share for the stack split's.
-  if (kind === "contributions" || kind === "stack")
+  // Every number on these slides is bound: a total someone typed could pass
+  // for GitHub's, a share for the stack split's, or a count of the person's
+  // nights.
+  if (BOUND_COPY_KINDS.has(kind))
     for (const [field, text] of [
       ["lead", lead],
       ["sentence", sentence],
@@ -6512,6 +6644,12 @@ function slideHtml(ctx, slide, i, total) {
       break;
     case "contributions":
       vis = contributionsVisual(ctx);
+      break;
+    case "dual-shift":
+      vis = dualShiftVisual(ctx);
+      break;
+    case "night-run":
+      vis = nightRunVisual(ctx);
       break;
     case "stack":
       vis = stackVisual(ctx);
