@@ -2030,6 +2030,120 @@
         background: var(--a2);
       }
 
+      /* contributions: the GitHub contribution graph, two half-years lit
+         week by week. The four shades keep the accent's hue at fixed, evenly
+         spaced lightness steps away from the empty cell, so they read apart
+         whatever the accent. */
+      .cgraph {
+        font-size: min(calc(var(--u) * 2.8), 5.5cqh);
+      }
+      /* labels, both half-years and the key share one width, narrowed when
+         the slide is short so the graph never outgrows its height */
+      .cgi {
+        container-type: inline-size;
+        display: flex;
+        flex-direction: column;
+        gap: 0.7em;
+        width: 100%;
+        /* the panel's padding (3em), the gaps (1.9em) and three label rows
+           (3.9em) leave the rest of the height to the two half-years */
+        max-width: calc((100cqh - 8.8em) * 268 / 68 / 2);
+        margin-inline: auto;
+      }
+      .cgh {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25em;
+      }
+      .cgraph .art {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      .cgraph rect {
+        width: 8px;
+        height: 8px;
+        rx: 1.6px;
+        fill: var(--lv);
+      }
+      .cgraph .l0 {
+        --lv: var(--line);
+      }
+      .cgraph .l1 {
+        --lv: oklch(from var(--a1) 0.5 min(c, 0.19) h);
+      }
+      .cgraph .l2 {
+        --lv: oklch(from var(--a1) 0.62 min(c, 0.19) h);
+      }
+      .cgraph .l3 {
+        --lv: oklch(from var(--a1) 0.74 min(c, 0.19) h);
+      }
+      .cgraph .l4 {
+        --lv: oklch(from var(--a1) 0.87 min(c, 0.19) h);
+      }
+      .m-light .cgraph .l1 {
+        --lv: oklch(from var(--a1) 0.78 min(c, 0.19) h);
+      }
+      .m-light .cgraph .l2 {
+        --lv: oklch(from var(--a1) 0.635 min(c, 0.19) h);
+      }
+      .m-light .cgraph .l3 {
+        --lv: oklch(from var(--a1) 0.52 min(c, 0.19) h);
+      }
+      .m-light .cgraph .l4 {
+        --lv: oklch(from var(--a1) 0.405 min(c, 0.19) h);
+      }
+      /* the lit days start dark over the empty grid, then light up week by
+         week as the panel arrives; the last week is lit by 2 s of slide time */
+      .slide.on .cgraph .k-lit {
+        animation-name: cg-lit;
+        animation-delay: calc(0.55s + var(--i, 0) * 0.02s);
+      }
+      @keyframes cg-lit {
+        from {
+          opacity: 0;
+        }
+      }
+      /* month labels and the key are sized from the graph's own width, so a
+         graph narrowed by a short slide keeps "Jul" and "Aug" (three weeks
+         apart) a character clear of each other */
+      .cgm,
+      .cgk {
+        font-size: min(1em, 4.2cqw);
+      }
+      .cgm {
+        position: relative;
+        height: 1.3em;
+        color: var(--mut);
+        overflow: hidden;
+      }
+      .cgm span {
+        position: absolute;
+        left: var(--x);
+        top: 0;
+        line-height: 1.3;
+      }
+      /* the key's squares are the graph's own cells (8 of a half's 268 units) */
+      .cgk {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: calc(100cqw * 2 / 268);
+        color: var(--mut);
+      }
+      .cgk i {
+        width: calc(100cqw * 8 / 268);
+        height: calc(100cqw * 8 / 268);
+        border-radius: calc(100cqw * 1.6 / 268);
+        background: var(--lv);
+      }
+      .cgk span:first-child {
+        margin-right: 0.3em;
+      }
+      .cgk span:last-child {
+        margin-left: 0.3em;
+      }
+
       /* weekday: a monospace histogram */
       .hist {
         display: flex;

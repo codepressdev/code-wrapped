@@ -97,7 +97,7 @@ export function isPersonaSlide(slide) {
 
 /**
  * Picks the short cut, a five-act trailer in deck order (at most six slides):
- * the opener; the Act I hook (benchmark, else ytd, else a custom slide before
+ * the opener; the Act I hook (benchmark, else ytd, else contributions, else a custom slide before
  * the first build, else shipped); the top build; the sharpest behavioural
  * clue (eras, hour, streak, week, agents, else a custom slide after the
  * builds); the persona reveal; and the last receipt. A deck without a persona
@@ -127,6 +127,7 @@ export function shortCutSlides(slides) {
   take(
     ofKind("benchmark") ??
       ofKind("ytd") ??
+      ofKind("contributions") ??
       custom((i) => i < firstBuild) ??
       ofKind("shipped"),
   );

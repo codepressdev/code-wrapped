@@ -196,7 +196,7 @@ const sentence = (lines) => {
  * Returns { text, caption, altText, hashtags, scanText }.
  *
  * The caption is the slides' words in trailer order: the opener, the Builder
- * Archetype reveal, the Act I hook (benchmark, else ytd), the persona's line,
+ * Archetype reveal, the Act I hook (benchmark, else ytd, else contributions), the persona's line,
  * then what shipped and the top build. Then, when the deck carries the credit,
  * the line with its address, then the hashtags, in at most CAPTION_MAX
  * characters. Whole sentences that do not fit are left out; when even the
@@ -222,7 +222,8 @@ export function buildCaption(slides, { year = null } = {}) {
   const persona = personaReveal(slides);
   const personaSlide = slides.find(isPersonaSlide);
   const hook = sentence(
-    first("benchmark").length ? first("benchmark") : first("ytd"),
+    ["benchmark", "ytd", "contributions"].map(first).find((l) => l.length) ??
+      [],
   );
   const parts = [
     opener,

@@ -23,7 +23,7 @@ Options: `--manifest` and `--media-manifest` (default: the files next to `--stat
 The 20-second cut is a trailer of the deck's five acts, in deck order and never more than six slides:
 
 1. the opener;
-2. the Act I hook: `benchmark` when the deck has it, else `ytd`, else a `custom` slide you placed before the first build, else `shipped`;
+2. the Act I hook: `benchmark` when the deck has it, else `ytd`, else `contributions`, else a `custom` slide you placed before the first build, else `shipped`;
 3. the top `build`;
 4. the sharpest behavioural clue: `eras`, else `hour`, `streak`, `week` or `agents`, else a `custom` slide after the builds;
 5. the `persona` reveal (or an older deck's `custom` slide captioned `$ whoami`), always when the deck has one;
@@ -67,7 +67,7 @@ A track the person passes with `--audio` is theirs: it starts at the beginning, 
 `video` repeats the audit before it records anything:
 
 1. It audits the exact bytes of `index.html` it will record, with the same `deck-stats.json`, `redaction_manifest.json` and `media-manifest.json` as `audit`. On any finding it exits 2, names each one, and writes no file. A deck edited after its audit is caught here.
-2. `caption.txt` is built only from words on the slides (the opener's tag, each slide's lead, big number and sentence, the persona's title and the receipt's Builder Archetype banner). It never reads attributes, embedded data or the stats file. The caption leads like the trailer: the opener, the Builder Archetype reveal (the persona slide's lead and title, else the receipt's banner), the Act I hook (`benchmark`, else `ytd`), the persona's line, then what shipped and the top build, keeping only whole sentences that fit. When the deck carries the credit (`render` adds it unless `--no-credit`), the caption ends with `Make yours: github.com/codepressdev/code-wrapped` before the hashtags; to stay within 280 characters, hashtags are dropped from the end before any words are clipped. The caption, and the same words with every tag removed between them, go through the same leak scan; a finding exits 2 and writes nothing.
+2. `caption.txt` is built only from words on the slides (the opener's tag, each slide's lead, big number and sentence, the persona's title and the receipt's Builder Archetype banner). It never reads attributes, embedded data or the stats file. The caption leads like the trailer: the opener, the Builder Archetype reveal (the persona slide's lead and title, else the receipt's banner), the Act I hook (`benchmark`, else `ytd`, else `contributions`), the persona's line, then what shipped and the top build, keeping only whole sentences that fit. When the deck carries the credit (`render` adds it unless `--no-credit`), the caption ends with `Make yours: github.com/codepressdev/code-wrapped` before the hashtags; to stay within 280 characters, hashtags are dropped from the end before any words are clipped. The caption, and the same words with every tag removed between them, go through the same leak scan; a finding exits 2 and writes nothing.
 3. The browser loads a private copy of the audited bytes, offline, with every network request blocked. Frosted media stays frosted, because the video is a recording of that page and nothing else.
 4. Files land in `--out` only after every one of them is finished. A failure leaves `--out` as it was.
 

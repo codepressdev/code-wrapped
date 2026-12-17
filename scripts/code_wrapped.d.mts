@@ -94,6 +94,16 @@ export interface GhSource {
     range: { since: string; until: string; authors: string[] },
   ): Map<string, GhPull[]>;
   releasesMany?(slugs: string[]): Map<string, Array<Record<string, unknown>>>;
+  /**
+   * The signed-in account's GitHub contribution calendar from `from` to `to`
+   * (YYYY-MM-DD, one year at most), or null when GitHub gives none. The gh
+   * source makes one request; a stats export asks gh (collect calls it only
+   * with --contributions).
+   */
+  contributionCalendar?(
+    from: string,
+    to: string,
+  ): (RawContributions & { login: string | null }) | null;
   pullHtml(slug: string, number: number): { body_html?: string } | null;
   releaseHtml(slug: string, tag: string): { body_html?: string } | null;
   download(url: string): Promise<Buffer>;
@@ -185,6 +195,35 @@ export interface RawBuild {
   score: number;
 }
 
+/** raw_context.json `contributions`: the GitHub contribution calendar. */
+export interface RawContributions {
+  total: number;
+  /** Private contributions GitHub counts without naming (restrictedContributionsCount). */
+  restricted: number;
+  daily: Array<{ date: string; count: number }>;
+}
+
+/**
+ * deck-stats.json `contributions`: the calendar as counts only, the same in
+ * every privacy mode. daily and levels have one entry per day of the year,
+ * aligned to calendar.daily; levels are GitHub's 0–4 shades.
+ */
+export interface DeckContributions {
+  total: number;
+  daily: number[];
+  active_days: number;
+  best_day: { count: number; label: string | null };
+  levels: number[];
+}
+/** GitHub's 0–4 level per day: 0 empty, then the quartiles of the non-empty days. */
+export declare function contributionLevels(daily: number[]): number[];
+/** raw_context.json `contributions` from a contributionsCollection as GitHub answers it. */
+export declare function calendarFromCollection(
+  collection: unknown,
+  from: string,
+  to: string,
+): RawContributions | null;
+
 export interface RawContext {
   schema_version: number;
   kind: "code-wrapped-raw-context";
@@ -211,6 +250,8 @@ export interface RawContext {
     source: string;
   }>;
   emails_seen: string[];
+  /** The GitHub contribution calendar, or null when collect read none. */
+  contributions: RawContributions | null;
   builds: RawBuild[];
 }
 
@@ -329,6 +370,11 @@ export interface DeckStats {
   patterns: DeckPatterns;
   /** An offline upper bound on the person's standing among every GitHub account. */
   benchmark: DeckBenchmark;
+  /**
+   * The GitHub contribution calendar, or null: none was collected, or a
+   * public-only edition whose calendar counts private work.
+   */
+  contributions: DeckContributions | null;
 }
 
 /**

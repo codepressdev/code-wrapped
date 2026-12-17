@@ -681,6 +681,41 @@ export function buildIdentity({
 
 const CONTRIBUTIONS_QUERY = `query($from:DateTime!,$to:DateTime!){viewer{login contributionsCollection(from:$from,to:$to){restrictedContributionsCount commitContributionsByRepository(maxRepositories:100){repository{nameWithOwner isPrivate owner{login} primaryLanguage{name}} contributions{totalCount}} pullRequestContributionsByRepository(maxRepositories:100){repository{nameWithOwner isPrivate owner{login} primaryLanguage{name}} contributions{totalCount}}}}}`;
 
+/**
+ * The signed-in account's contribution calendar (the graph on its GitHub
+ * profile) for one range of at most a year: one request.
+ */
+const CALENDAR_QUERY = `query($from:DateTime!,$to:DateTime!){viewer{login contributionsCollection(from:$from,to:$to){restrictedContributionsCount contributionCalendar{totalContributions weeks{contributionDays{date contributionCount}}}}}}`;
+
+/**
+ * raw_context.json `contributions` from a contributionsCollection as GitHub
+ * answers it: { total, restricted, daily: [{date, count}] } with the days
+ * from `from` to `to` (YYYY-MM-DD) in date order, or null when it holds no
+ * calendar.
+ */
+export function calendarFromCollection(coll, from, to) {
+  const cal = coll?.contributionCalendar;
+  if (!cal || typeof cal.totalContributions !== "number") return null;
+  const daily = (cal.weeks ?? [])
+    .flatMap((w) => w?.contributionDays ?? [])
+    .filter(
+      (d) =>
+        typeof d?.date === "string" &&
+        d.date.slice(0, 10) >= from &&
+        d.date.slice(0, 10) <= to,
+    )
+    .map((d) => ({
+      date: d.date.slice(0, 10),
+      count: Math.max(0, Number(d.contributionCount) || 0),
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  return {
+    total: cal.totalContributions,
+    restricted: Number(coll.restrictedContributionsCount ?? 0),
+    daily,
+  };
+}
+
 const PR_SEARCH_QUERY = `query($q:String!,$after:String,$first:Int!){search(type:ISSUE,query:$q,first:$first,after:$after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{repository{nameWithOwner isPrivate owner{login} primaryLanguage{name}}}}}}`;
 
 // Merged pull requests with what collect needs, 25 at a time. Lists are
@@ -1494,6 +1529,26 @@ export function createGhCliSource(
     viewer() {
       return json(["api", "user"]);
     },
+    // The viewer's contribution calendar from `from` to `to` (YYYY-MM-DD,
+    // one year at most): one request, retried and saved like any answer.
+    contributionCalendar(from, to) {
+      const data = json([
+        "api",
+        "graphql",
+        "-f",
+        `query=${CALENDAR_QUERY}`,
+        "-f",
+        `from=${from}T00:00:00Z`,
+        "-f",
+        `to=${to}T23:59:59Z`,
+      ]);
+      const calendar = calendarFromCollection(
+        data?.data?.viewer?.contributionsCollection,
+        from,
+        to,
+      );
+      return calendar && { login: data.data.viewer.login ?? null, ...calendar };
+    },
     contributions(year) {
       // A quarter at a time: a whole year in one query times out on busy accounts.
       const repos = new Map();
@@ -1780,6 +1835,22 @@ export function createFixtureSource(fixture, baseDir = process.cwd()) {
   return {
     kind: "fixture",
     viewer: () => fixture.viewer ?? { login: null },
+    // `contributionsCollection`: the object GitHub answers the calendar
+    // with. A fixture without one has no calendar to read.
+    ...(fixture.contributionsCollection === undefined
+      ? {}
+      : {
+          contributionCalendar(from, to) {
+            const calendar = calendarFromCollection(
+              fixture.contributionsCollection,
+              from,
+              to,
+            );
+            return (
+              calendar && { login: fixture.viewer?.login ?? null, ...calendar }
+            );
+          },
+        }),
     contributions: () => repos,
     repo: (slug) =>
       repos.find((r) => r.nameWithOwner.toLowerCase() === slug.toLowerCase()) ??
@@ -1946,6 +2017,10 @@ export function createStatsExportSource(file, { ghSource = null } = {}) {
     pullHtml: (slug, number) => github().pullHtml(slug, number),
     releaseHtml: (slug, tag) => github().releaseHtml(slug, tag),
     download: (url) => github().download(url),
+    // The export holds no calendar: collect asks GitHub for it only with
+    // --contributions.
+    contributionCalendar: (from, to) =>
+      github().contributionCalendar?.(from, to) ?? null,
   };
 }
 
@@ -1978,6 +2053,7 @@ const coverageYear = (from) => Number(String(from).slice(0, 4));
  */
 function sourceFromOptions(options, deps, { runDir = null } = {}) {
   if (deps.ghSource) return deps.ghSource;
+  const cacheDir = runDir ? path.join(String(runDir), GH_CACHE_DIR) : null;
   if (options["stats-export"]) {
     if (options.gh || options["gh-fixture"])
       throw new WrappedError(
@@ -1985,9 +2061,17 @@ function sourceFromOptions(options, deps, { runDir = null } = {}) {
       );
     const file = path.resolve(String(options["stats-export"]));
     const source = createStatsExportSource(file, {
-      // Media only, and never cached: signed media links expire.
-      ghSource: () =>
-        createGhCliSource(deps.runGh, { log: deps.log, ...deps.ghRetry }),
+      // Media (never cached: signed media links expire) and, with
+      // --contributions, the contribution calendar (saved like --gh answers).
+      ghSource: () => {
+        if (cacheDir && options.fresh)
+          fs.rmSync(cacheDir, { recursive: true, force: true });
+        return createGhCliSource(deps.runGh, {
+          log: deps.log,
+          ...deps.ghRetry,
+          cacheDir,
+        });
+      },
     });
     checkExportAuthors(parseCsv(options.author), source.viewer().login);
     return source;
@@ -1997,7 +2081,6 @@ function sourceFromOptions(options, deps, { runDir = null } = {}) {
     return createFixtureSource(readJson(file), path.dirname(file));
   }
   if (!options.gh) return null;
-  const cacheDir = runDir ? path.join(String(runDir), GH_CACHE_DIR) : null;
   if (cacheDir && options.fresh)
     fs.rmSync(cacheDir, { recursive: true, force: true });
   return createGhCliSource(deps.runGh, {
@@ -2289,6 +2372,61 @@ function prsFromLocal(commits, repoId) {
  * Gathers this person's work across local repos and/or GitHub into
  * <out>/raw_context.json. Local only: never copy it into a deck.
  */
+/**
+ * The signed-in account's GitHub contribution calendar for January 1 of
+ * `year` through the cutoff, for raw_context.json `contributions`. --gh and
+ * --gh-fixture read it by default; --stats-export only with --contributions,
+ * so an export run makes no GitHub call unless asked. A calendar GitHub will
+ * not give (a failed request, a token that cannot read it, another account
+ * than the export's) is one log line and null: the run carries on.
+ */
+function collectContributions(
+  source,
+  options,
+  { year, cutoff, viewerLogin, log },
+) {
+  if (options.contributions && !source)
+    throw new WrappedError(
+      "--contributions reads the GitHub contribution calendar: use it with --gh or --stats-export.",
+    );
+  if (!source?.contributionCalendar) return null;
+  if (source.kind === "stats-export" && !options.contributions) return null;
+  const skip = (why) => {
+    log(
+      `GitHub contribution calendar: ${why}; deck-stats.json gets no contributions, so the deck has no contributions slide.`,
+    );
+    return null;
+  };
+  let calendar;
+  try {
+    calendar = source.contributionCalendar(
+      `${year}-01-01`,
+      `${year}-${cutoff}`,
+    );
+  } catch (error) {
+    const reason = String(error?.stderr || error?.message || error)
+      .split("\n")
+      .find((line) => line.trim());
+    return skip(
+      `could not read it (${reason?.trim().slice(0, 200) ?? "no answer"})`,
+    );
+  }
+  if (!calendar) return skip("GitHub gave no calendar for this login");
+  if (
+    viewerLogin &&
+    calendar.login &&
+    calendar.login.toLowerCase() !== viewerLogin.toLowerCase()
+  )
+    return skip(
+      `gh is signed in as ${calendar.login}, not ${viewerLogin}, so its calendar is another account's`,
+    );
+  return {
+    total: calendar.total,
+    restricted: calendar.restricted,
+    daily: calendar.daily,
+  };
+}
+
 export function collect(options = {}, deps = {}) {
   if (!options.out) throw new WrappedError("collect needs --out <run-dir>");
   const now = deps.now ? new Date(deps.now) : new Date();
@@ -2599,6 +2737,13 @@ export function collect(options = {}, deps = {}) {
     }
   }
 
+  const contributions = collectContributions(source, options, {
+    year,
+    cutoff,
+    viewerLogin,
+    log,
+  });
+
   const repoList = [...repos.values()].sort((a, b) => a.id.localeCompare(b.id));
   for (const repo of repoList) {
     const group = groups.find((g) => matchSelector(g.selector, repo));
@@ -2645,6 +2790,9 @@ export function collect(options = {}, deps = {}) {
       a.date.localeCompare(b.date),
     ),
     emails_seen: [...emailsSeen].sort(),
+    // The account's GitHub contribution calendar, January 1 to the cutoff,
+    // or null when it was not read.
+    contributions,
   };
   raw.builds = clusterBuilds(raw, zone);
   ensureDir(options.out);
@@ -3293,6 +3441,53 @@ export function computeEditionStats(raw, edition) {
     cadence,
     patterns,
     benchmark,
+    contributions: contributionsOf(raw, edition),
+  };
+}
+
+/**
+ * GitHub's five levels for a contribution graph: 0 for an empty day, then 1
+ * to 4 by the quartiles of the year's non-empty days, as the profile graph
+ * shades them.
+ */
+export function contributionLevels(daily) {
+  const lit = daily.filter((n) => n > 0).sort((a, b) => a - b);
+  if (!lit.length) return daily.map(() => 0);
+  const at = (q) => lit[Math.min(lit.length - 1, Math.floor(q * lit.length))];
+  const cuts = [at(0.25), at(0.5), at(0.75)];
+  return daily.map((n) =>
+    n > 0 ? 1 + cuts.filter((cut) => n > cut).length : 0,
+  );
+}
+
+/**
+ * deck-stats.json `contributions`: the GitHub contribution calendar as
+ * counts only (no repo, no name), the same in every privacy mode, or null
+ * when collect read none. A public-only edition gets null unless the
+ * calendar counts no private work (restricted 0): its total would hold it.
+ */
+function contributionsOf(raw, edition) {
+  const c = raw.contributions;
+  if (!c || typeof c.total !== "number" || !Array.isArray(c.daily)) return null;
+  if (edition.public_only && c.restricted !== 0) return null;
+  const Y = raw.year;
+  const daily = Array.from({ length: daysInYear(Y) }, () => 0);
+  for (const d of c.daily) {
+    if (typeof d?.date !== "string" || !d.date.startsWith(`${Y}-`)) continue;
+    const [, m, day] = d.date.split("-").map(Number);
+    daily[dayOfYear(Y, m, day)] = Math.max(0, Number(d.count) || 0);
+  }
+  const top = Math.max(...daily);
+  const topDoy = daily.indexOf(top);
+  return {
+    total: c.total,
+    daily,
+    active_days: daily.filter((n) => n > 0).length,
+    best_day: {
+      count: top,
+      label: top > 0 ? shortDate(dateFromDoy(Y, topDoy)) : null,
+    },
+    levels: contributionLevels(daily),
   };
 }
 
@@ -5020,6 +5215,63 @@ function streakVisual(ctx) {
   return `<div class="pnl graph an rise">${graph}<div class="gl"><span>${month(firstDoy ?? 0)}</span>${lit ? "<span><i></i>streak</span>" : ""}<span>${month(lastDoy)}</span></div></div>`;
 }
 
+/**
+ * contributions: the GitHub contribution graph for the year, one column of
+ * seven days per week, drawn like the opener's year in pixels: two
+ * half-years of HALF_WEEKS weeks, one above the other, so a day stays big
+ * enough to read on a phone. Each half has its own month labels, then a
+ * Less/More key in the same cells. Each day is at its GitHub level (0 to 4,
+ * drawn as a class, never as a number). Every day is drawn empty from the
+ * start; the days with contributions light up over them week by week (kit
+ * `k-lit` with `--i`, the week's number), so seek() can park the graph
+ * anywhere and reduced motion shows it lit.
+ */
+const HALF_WEEKS = 27;
+function contributionsVisual(ctx) {
+  const c = ctx.stats.contributions;
+  const Y = ctx.stats.year;
+  const levels = c.levels;
+  const PITCH = 10;
+  const SIZE = 8;
+  const cols = yearGrid(Y, levels.length, { wrap: HALF_WEEKS, pitch: PITCH });
+  const width = HALF_WEEKS * PITCH - (PITCH - SIZE);
+  const height = 7 * PITCH - (PITCH - SIZE);
+  const halves = [
+    { base: "", lit: "", months: [] },
+    { base: "", lit: "", months: [] },
+  ];
+  cols.forEach((col, w) => {
+    const half = halves[Math.floor(w / HALF_WEEKS)];
+    let cells = "";
+    for (const { doy, x, y } of col) {
+      const level = Math.max(0, Math.min(4, Number(levels[doy]) || 0));
+      const at = `x="${x}" y="${y % (7 * PITCH)}"`;
+      half.base += `<rect ${at} class="l0"/>`;
+      if (level) cells += `<rect ${at} class="l${level}"/>`;
+    }
+    if (cells) half.lit += `<g class="k-lit" style="--i:${w}">${cells}</g>`;
+  });
+  // Each month's label over the week its first day falls in; one that starts
+  // in a half's last two weeks has no room there and opens the next half.
+  const offset = (new Date(Date.UTC(Y, 0, 1)).getUTCDay() + 6) % 7;
+  MONTH_NAMES.forEach((name, m) => {
+    let w = Math.floor((dayOfYear(Y, m + 1, 1) + offset) / 7);
+    if (w % HALF_WEEKS > HALF_WEEKS - 3 && w < HALF_WEEKS) w = HALF_WEEKS;
+    const left = round1((((w % HALF_WEEKS) * PITCH) / width) * 100);
+    halves[Math.floor(w / HALF_WEEKS)]?.months.push(
+      `<span style="--x:${left}%">${name.slice(0, 3)}</span>`,
+    );
+  });
+  const rows = halves
+    .map(
+      (h) =>
+        `<div class="cgh"><div class="cgm" aria-hidden="true">${h.months.join("")}</div>${svgArt(`0 0 ${width} ${height}`, `<g class="cg0">${h.base}</g>${h.lit}`)}</div>`,
+    )
+    .join("");
+  const key = [0, 1, 2, 3, 4].map((l) => `<i class="l${l}"></i>`).join("");
+  return `<div class="pnl cgraph an rise"><div class="cgi">${rows}<div class="cgk"><span>Less</span>${key}<span>More</span></div></div></div>`;
+}
+
 /** weekday: a monospace histogram, one gradient bar per day. */
 function weekdayVisual(ctx) {
   const w = ctx.stats.weekday;
@@ -5612,6 +5864,7 @@ const KIND_MODE = {
   benchmark: "dark",
   eras: "light",
   persona: "dark",
+  contributions: "dark",
   custom: "dark",
 };
 /** Shortens text to at most `max` characters, at a word break, with an ellipsis. */
@@ -5744,6 +5997,26 @@ function kindDefaults(kind, stats, slide, buildIndex) {
         sentence: `of your year landed in {{patterns.eras.peak_label|text}}: {{patterns.eras.peak_count}} ${unitOf(count("patterns.eras.peak_count"))}.`,
       };
     }
+    case "contributions": {
+      if (!stats.contributions)
+        throw new WrappedError(
+          `stories.json asks for a contributions slide, but deck-stats.json has no contributions for this edition: ${
+            stats.edition?.public_only
+              ? "a public-only edition leaves the GitHub contribution total out while it counts private work"
+              : "collect read no GitHub contribution calendar (collect with --gh, or with --stats-export and --contributions)"
+          }; leave the slide out`,
+        );
+      const active = count("contributions.active_days");
+      return {
+        lead: "This year you made",
+        number: { stat: "contributions.total" },
+        sentence: `${countNoun(count("contributions.total"), "contribution", "contributions")} on GitHub, across {{contributions.active_days}} ${countNoun(active, "day", "days")}.${
+          count("contributions.best_day.count") > 1
+            ? " Your best day: {{contributions.best_day.count}} on {{contributions.best_day.label|text}}."
+            : ""
+        }`,
+      };
+    }
     case "persona":
       return { lead: "Based on your shipping rhythm, you are" };
     case "codebases":
@@ -5844,6 +6117,8 @@ function defaultCaption(kind, stats, build) {
       return "// four eras";
     case "persona":
       return "$ whoami --builder-type";
+    case "contributions":
+      return "// contributions in {{year|text}}";
     default:
       return "";
   }
@@ -5916,7 +6191,6 @@ function pixelsArt(ctx, spot) {
   const s = ctx.stats;
   const daily = Array.isArray(s.calendar?.daily) ? s.calendar.daily : [];
   const Y = s.year;
-  const offset = (new Date(Date.UTC(Y, 0, 1)).getUTCDay() + 6) % 7;
   const days = daily.length || daysInYear(Y);
   const doyOf = (d) =>
     d ? dayOfYear(Y, Number(d.slice(5, 7)), Number(d.slice(8, 10))) : -1;
@@ -5924,30 +6198,48 @@ function pixelsArt(ctx, spot) {
   const from = lit ? doyOf(s.streak.start) : -1;
   const to = lit ? doyOf(s.streak.end) : -2;
   const max = Math.max(1, ...daily.map((v) => Number(v) || 0));
-  // A week is a column of seven days; the year is two half-years, one above
-  // the other, drawn beside the title card, never under it.
-  const HALF = 27;
+  // The year is two half-years, one above the other, drawn beside the title
+  // card, never under it.
+  const HALF = HALF_WEEKS;
   const PITCH = 10;
   const GAP = 16;
-  const cols = [];
-  for (let doy = 0; doy < days; doy += 1) {
-    const v = Number(daily[doy]) || 0;
-    const w = Math.floor((doy + offset) / 7);
-    const level =
-      doy >= from && doy <= to
-        ? "ps"
-        : `p${v ? 1 + Math.min(2, Math.floor((v / max) * 2.999)) : 0}`;
-    const x = (w % HALF) * PITCH;
-    const y =
-      Math.floor(w / HALF) * (7 * PITCH + GAP) + ((doy + offset) % 7) * PITCH;
-    (cols[w] ??= []).push(`<rect x="${x}" y="${y}" class="${level}"/>`);
-  }
+  const cols = yearGrid(Y, days, { wrap: HALF, pitch: PITCH, gap: GAP }).map(
+    (col) =>
+      col.map(({ doy, x, y }) => {
+        const v = Number(daily[doy]) || 0;
+        const level =
+          doy >= from && doy <= to
+            ? "ps"
+            : `p${v ? 1 + Math.min(2, Math.floor((v / max) * 2.999)) : 0}`;
+        return `<rect x="${x}" y="${y}" class="${level}"/>`;
+      }),
+  );
   const groups = cols
     .map((r, w) => `<g class="k-lit" style="--i:${w}">${r.join("")}</g>`)
     .join("");
   const region = spot === "top" ? "k-lower" : "k-upper";
   const height = 2 * 7 * PITCH + GAP - (PITCH - 8.4);
   return `<div class="${region} o-pixels"><svg viewBox="0 0 ${HALF * PITCH - (PITCH - 8.4)} ${height}" preserveAspectRatio="xMidYMid meet">${groups}</svg></div>`;
+}
+
+/**
+ * A year as a contribution graph's cells: one column of seven days (Monday
+ * at the top) per week, in week order, each cell { doy, x, y } at `pitch`.
+ * After `wrap` weeks the columns start again `gap` below, so the opener can
+ * draw the year as two half-years; the contributions slide draws it in one
+ * row of weeks, as GitHub does.
+ */
+function yearGrid(year, days, { wrap = Infinity, pitch = 10, gap = 0 } = {}) {
+  const offset = (new Date(Date.UTC(year, 0, 1)).getUTCDay() + 6) % 7;
+  const cols = [];
+  for (let doy = 0; doy < days; doy += 1) {
+    const w = Math.floor((doy + offset) / 7);
+    const x = (w % wrap) * pitch;
+    const y =
+      Math.floor(w / wrap) * (7 * pitch + gap) + ((doy + offset) % 7) * pitch;
+    (cols[w] ??= []).push({ doy, x, y });
+  }
+  return cols;
 }
 
 function slideHtml(ctx, slide, i, total) {
@@ -5996,6 +6288,21 @@ function slideHtml(ctx, slide, i, total) {
   const sentence = slide.sentence ?? defaults.sentence;
   const number =
     slide.number === null ? null : (slide.number ?? defaults.number);
+  // Every number on the contributions slide is bound: a total someone typed
+  // could pass for GitHub's.
+  if (kind === "contributions")
+    for (const [field, text] of [
+      ["lead", lead],
+      ["sentence", sentence],
+    ]) {
+      const loose = String(text ?? "")
+        .replace(BINDING_RE, " ")
+        .match(LOOSE_NUMBER_RE);
+      if (loose)
+        throw new WrappedError(
+          `Slide ${i + 1}: the contributions slide's ${field} has a number that is not bound to deck-stats.json: "${loose[0]}"; write it as {{path|format}}`,
+        );
+    }
   const dur = Math.max(
     2500,
     Math.min(
@@ -6075,6 +6382,9 @@ function slideHtml(ctx, slide, i, total) {
       break;
     case "eras":
       vis = erasVisual(ctx);
+      break;
+    case "contributions":
+      vis = contributionsVisual(ctx);
       break;
     case "persona":
       vis = personaVisual(ctx, slide, i);
@@ -9203,6 +9513,7 @@ function expiryDate(iso) {
 
 const BOOLEAN_FLAGS = new Set([
   "gh",
+  "contributions",
   "json",
   "split-by-group",
   "fresh",
@@ -9246,7 +9557,7 @@ export const USAGE = `code_wrapped.mjs <command> [options]
 
   discover  [--dirs a,b] [--gh | --stats-export f.json] [--orgs x,y] [--year YYYY] [--json] [--out <run-dir> [--fresh]]
   collect   --out <run-dir> [--year YYYY] [--cutoff MM-DD] [--dirs a,b] [--repos o/r,..]
-            [--gh | --gh-fixture f.json | --stats-export f.json] [--fresh] [--author emails,handles] [--timezone tz]
+            [--gh | --gh-fixture f.json | --stats-export f.json [--contributions]] [--fresh] [--author emails,handles] [--timezone tz]
             [--group name=selector[:full|generalized|metrics-only]]... [--default-privacy mode]
             [--redact-terms a,b]
   sanitize  --run-dir <dir> [--split-by-group]
@@ -9299,7 +9610,7 @@ export async function runCli(argv, io = {}, deps = {}) {
       case "collect": {
         const raw = collect(options, deps);
         say(
-          `Wrote ${path.join(options.out, "raw_context.json")} (local only): ${raw.repos.length} repos, ${raw.prs.length} merged PRs, ${raw.commits.length} commits, ${raw.builds.length} candidate builds, cutoff ${raw.cutoff}.`,
+          `Wrote ${path.join(options.out, "raw_context.json")} (local only): ${raw.repos.length} repos, ${raw.prs.length} merged PRs, ${raw.commits.length} commits, ${raw.builds.length} candidate builds, ${raw.contributions ? `${raw.contributions.total} GitHub contributions, ` : ""}cutoff ${raw.cutoff}.`,
         );
         return 0;
       }
