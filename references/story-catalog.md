@@ -40,7 +40,7 @@ Every slide is a developer artifact on one shared system: the theme's dark or li
 
 | Act | `kind`          | Story it tells                                                                                                | Stat it leads with                                                       | Visual                                                                                                                                                    |
 | --- | --------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| I   | `opener`        | "Sam's 2026, wrapped." Art you draw for this person.                                                          | year, name                                                               | your art (see [The opener](#the-opener)) under the deck's name-and-year card                                                                              |
+| I   | `opener`        | "Sam's 2026 code wrapped." Art you draw for this person.                                                          | year, name                                                               | your art (see [The opener](#the-opener)) under the deck's name-and-year card                                                                              |
 | I   | `ytd`           | Year to date against the same date in earlier years.                                                          | `ytd.current`, `ytd.pace`                                                | one bar per year, this year lit                                                                                                                           |
 | I   | `benchmark`     | A true outlier's standing among every GitHub account (an upper bound from GitHub Octoverse).                  | `benchmark.top_pct_bound`                                                | a track: the average account, the person's count and the bound ("★ Top <1%")                                                                              |
 | I   | `contributions` | The GitHub contribution graph: everything the account did on GitHub this year, not only merged pull requests. | `contributions.total`                                                    | a 53-week graph as two stacked half-years, in the theme's accent at GitHub's five levels, lighting up week by week, with month labels and a Less/More key |
@@ -74,7 +74,7 @@ The 20-second video is a trailer of these acts: the opener, the Act I hook, the 
 
 ## The opener
 
-The opener is the first thing anyone sees, so draw a new one for each person, in their style. You draw only the art. The deck draws the name, the year and "wrapped." itself, on a legible card over your art, so the name and year are always right.
+The opener is the first thing anyone sees, so draw a new one for each person, in their style. You draw only the art. The deck draws the name, the year and "code wrapped." itself, on a legible card over your art, so the name and year are always right.
 
 ```json
 {

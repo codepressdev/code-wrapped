@@ -965,7 +965,7 @@ export declare function sanitize(options: CliOptions): {
 };
 export declare function resolveStat(stats: unknown, statPath: string): unknown;
 export declare function formatStat(value: unknown, format?: StatFormat): string;
-/** Where the deck draws the opener's name, year and "wrapped." over its art. */
+/** Where the deck draws the opener's name, year and "code wrapped." over its art. */
 export type OpenerTitleSpot = "top" | "center" | "bottom";
 export declare const OPENER_TITLE_SPOTS: readonly OpenerTitleSpot[];
 /** The classes the opener kit styles; opener art may use these and its own x-… names. */

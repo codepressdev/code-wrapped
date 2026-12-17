@@ -6169,7 +6169,7 @@ function slideStyle(ctx, slide, kind, build) {
   };
 }
 
-/** Where the deck draws the opener's name, year and "wrapped." over the art. */
+/** Where the deck draws the opener's name, year and "code wrapped." over the art. */
 export const OPENER_TITLE_SPOTS = Object.freeze(["top", "center", "bottom"]);
 
 /** The colours of the person's top two languages, for art that means them. */
@@ -6424,7 +6424,7 @@ function slideHtml(ctx, slide, i, total) {
     before = `<div class="o-art" data-art="opener" aria-hidden="true">${art ?? pixelsArt(ctx, spot)}</div>`;
     cls += ` t-${spot}`;
     look.style += languageVars(ctx.stats);
-    body = `<div class="o-card o-${spot} a" style="--d:1">${capLine}<div class="o-name">${who}</div><div class="o-year">${bindSpan(ctx, "year", "text")}</div><div class="o-w">wrapped.</div></div>`;
+    body = `<div class="o-card o-${spot} a" style="--d:1">${capLine}<div class="o-name">${who}</div><div class="o-year">${bindSpan(ctx, "year", "text")}</div><div class="o-w">code wrapped.</div></div>`;
   } else {
     const parts = [];
     if (lead)
@@ -7015,8 +7015,8 @@ export function render(options = {}, deps = {}) {
   for (const p of [...ctx.used].sort()) projectStat(S, stats, p);
   const template = fs.readFileSync(options.template ?? TEMPLATE_PATH, "utf8");
   const title = name
-    ? `${name}’s ${stats.year}, wrapped`
-    : `${stats.year}, wrapped`;
+    ? `${name}’s ${stats.year} Code Wrapped`
+    : `${stats.year} Code Wrapped`;
   let html = template
     .replace("{{TITLE}}", () => escapeHtml(title))
     .replace("{{DESCRIPTION}}", () =>
