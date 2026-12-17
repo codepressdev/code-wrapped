@@ -726,6 +726,8 @@ export const BENCHMARK_DEFAULT_MAX_PCT: number;
 export const NIGHT_RUN_MIN_DAYS: number;
 export const NIGHT_RUN_QUIET_MIN_DAYS: number;
 export const RECEIPT_PERSONA_ROWS: number;
+/** The ids a receipt's `rows` may name. */
+export const RECEIPT_ROW_IDS: readonly string[];
 
 export type QuarterTrend = "rising" | "falling" | "steady" | "spiky";
 export type ReleaseRhythm = "none" | "occasional" | "regular" | "frequent";
@@ -849,6 +851,10 @@ export interface StorySlide {
   title?: OpenerTitleSpot;
   /** persona only: up to 3 short proof chips, numbers bound as {{path|format}}. */
   pills?: string[];
+  /** receipt only: the rows it shows, in order, by id (RECEIPT_ROW_IDS), at most RECEIPT_PERSONA_ROWS. */
+  rows?: string[];
+  /** true puts the slide in the 20 s trailer, with the opener, the persona and the receipt. */
+  trailer?: boolean;
 }
 
 export type TypeStyle = "sans" | "serif" | "mono" | "rounded";
@@ -1409,6 +1415,8 @@ export interface DeckSlide {
   durationMs: number;
   bg: string;
   number: number | null;
+  /** The slide carries `"trailer": true` (data-trailer). */
+  trailer?: boolean;
   html: string;
 }
 export interface FrameSegment {
@@ -1588,8 +1596,12 @@ export declare function scaleDurations(
   durations: number[],
   options?: { capMs?: number; floorMs?: number },
 ): number[];
-/** The 20 s cut, a five-act trailer in deck order: opener, hook, top build, a behavioural clue, the persona and the receipt (at most six). */
+/** The 20 s cut: the slides marked trailer, else a five-act trailer in deck order: opener, hook, top build, a behavioural clue, the persona and the receipt (at most six). */
 export declare function shortCutSlides(slides: DeckSlide[]): number[];
+/** The marked trailer's slide indexes, or null when no slide is marked; throws past six. */
+export declare function markedTrailerSlides(
+  slides: DeckSlide[],
+): number[] | null;
 export declare function slideTimeAt(
   showMs: number,
   holdMs: number,
@@ -1626,6 +1638,8 @@ export declare function audioLengthMs(
   sampleRate?: number,
 ): number;
 /** caption.txt from the slides' own words: the opener, the Builder Archetype reveal and the Act I hook lead. */
+/** "An" before a count spoken with a vowel sound (8, 11, 18, 80–89…), else "A". */
+export declare function countArticle(n: number): "A" | "An";
 export declare function buildCaption(
   slides: DeckSlide[],
   options?: { year?: number | string | null },

@@ -20,7 +20,9 @@ Options: `--manifest` and `--media-manifest` (default: the files next to `--stat
 | `cover.png`              | 1080×1920 | the cover or thumbnail frame, where asked for | the opener once its tag has swung in                                       |
 | `caption.txt`            | text      | the post's caption, alt text and hashtags     | the archetype-led caption, the credit address and hashtags, in 280 chars   |
 
-The 20-second cut is a trailer of the deck's five acts, in deck order and never more than six slides:
+The 20-second cut is the slides the deck marked with `"trailer": true`, when it marked any: the opener first, then the marked slides and the `persona` reveal in deck order, then the last `receipt` (each end and the reveal only when the deck has it). That is at most six slides, the opener, persona and receipt included; a deck that marks more is refused before anything is recorded when the run includes the short cut, with the slides named, and nothing is written. The full and feed cuts are every slide either way and record whatever is marked.
+
+With no slide marked, the 20-second cut is a trailer of the deck's five acts, in deck order and never more than six slides:
 
 1. the opener;
 2. the Act I hook: `benchmark` when the deck has it, else `ytd`, else `contributions`, else a `custom` slide you placed before the first build, else `shipped`;
@@ -29,7 +31,7 @@ The 20-second cut is a trailer of the deck's five acts, in deck order and never 
 5. the `persona` reveal (or an older deck's `custom` slide captioned `$ whoami`), always when the deck has one;
 6. the last `receipt`.
 
-A deck without a persona, a hook or a build fills each free place with its biggest remaining number, so an older deck still gets up to six slides. Each slide holds at least 2 s. To change what the trailer shows, change the deck: it reads only the slides' kinds and order.
+A deck without a persona, a hook or a build fills each free place with its biggest remaining number, so an older deck still gets up to six slides. Each slide holds at least 2 s. To change what the trailer shows, change the deck: mark the slides it should show (`references/story-catalog.md`), or move them. It reads only the slides' kinds, order and marks.
 
 The names never change. They never include a repo, edition or person's name, so the file name itself cannot leak anything.
 
@@ -43,7 +45,7 @@ No metadata: `-map_metadata -1`, `-fflags +bitexact` (no encoder name), and x264
 
 ## Safe zones
 
-Social apps draw their own buttons, captions and profile over a vertical video: roughly the top 12% and the bottom 20% of the frame. The 9:16 cuts record the deck in `video-safe` mode, which keeps every line of text between those bands. The 4:5 feed cut shows the same frames, centred.
+Social apps draw their own buttons, captions and profile over a vertical video: roughly the top 12% and the bottom 20% of the frame. The 9:16 cuts record the deck in `video-safe` mode, which keeps every line of text between those bands. That leaves the contribution graph's panel wide and short, so in this mode the graph draws its two half-years side by side, one row of weeks across the panel as GitHub draws the year. The 4:5 feed cut shows the same frames, centred.
 
 The short cut and the cover hide the 16 progress bars, because they show only a few slides. The pause, sound, Share and Download video buttons and tap hints never appear in any video. The last slide's "Make yours" credit sits inside the safe area, above the bottom band.
 
@@ -67,7 +69,7 @@ A track the person passes with `--audio` is theirs: it starts at the beginning, 
 `video` repeats the audit before it records anything:
 
 1. It audits the exact bytes of `index.html` it will record, with the same `deck-stats.json`, `redaction_manifest.json` and `media-manifest.json` as `audit`. On any finding it exits 2, names each one, and writes no file. A deck edited after its audit is caught here.
-2. `caption.txt` is built only from words on the slides (the opener's tag, each slide's lead, big number and sentence, the persona's title and the receipt's Builder Archetype banner). It never reads attributes, embedded data or the stats file. The caption leads like the trailer: the opener, the Builder Archetype reveal (the persona slide's lead and title, else the receipt's banner), the Act I hook (`benchmark`, else `ytd`, else `contributions`), the persona's line, then what shipped and the top build, keeping only whole sentences that fit. When the deck carries the credit (`render` adds it unless `--no-credit`), the caption ends with `Make yours: github.com/codepressdev/code-wrapped` before the hashtags; to stay within 280 characters, hashtags are dropped from the end before any words are clipped. The caption, and the same words with every tag removed between them, go through the same leak scan; a finding exits 2 and writes nothing.
+2. `caption.txt` is built only from words on the slides (the opener's tag, each slide's lead, big number and sentence, the persona's title and the receipt's Builder Archetype banner). It never reads attributes, embedded data or the stats file. The caption leads like the trailer: the opener, the Builder Archetype reveal (the persona slide's lead and title, else the receipt's banner), the Act I hook (a `benchmark`, `ytd` or `contributions` slide marked for the trailer, else `benchmark`, else `ytd`, else `contributions`), the persona's line, then what shipped and the top build, keeping only whole sentences that fit: one that does not is left out, and the next is tried. The alt text opens "A 10-slide story video", or "An" before a count said with a vowel sound ("An 11-slide story video"). When the deck carries the credit (`render` adds it unless `--no-credit`), the caption ends with `Make yours: github.com/codepressdev/code-wrapped` before the hashtags; to stay within 280 characters, hashtags are dropped from the end until the first sentence fits, and before any words are clipped. The caption, and the same words with every tag removed between them, go through the same leak scan; a finding exits 2 and writes nothing.
 3. The browser loads a private copy of the audited bytes, offline, with every network request blocked. Frosted media stays frosted, because the video is a recording of that page and nothing else.
 4. Files land in `--out` only after every one of them is finished. A failure leaves `--out` as it was.
 

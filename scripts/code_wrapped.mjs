@@ -79,6 +79,7 @@ import {
   cutCapMs,
   cutPlan,
   DEFAULT_FPS,
+  markedTrailerSlides,
   readSlides,
 } from "./video/schedule.mjs";
 import {
@@ -109,6 +110,7 @@ import {
 
 export {
   buildCaption,
+  countArticle,
   CREDIT_ADDRESS,
   CREDIT_LINE,
   slideText,
@@ -177,6 +179,7 @@ export {
   cutPlan,
   framesFor,
   framesOnGrid,
+  markedTrailerSlides,
   readSlides,
   scaleDurations,
   shortCutSlides,
@@ -2435,10 +2438,6 @@ function prsFromLocal(commits, repoId) {
 }
 
 /**
- * Gathers this person's work across local repos and/or GitHub into
- * <out>/raw_context.json. Local only: never copy it into a deck.
- */
-/**
  * The signed-in account's GitHub contribution calendar for January 1 of
  * `year` through the cutoff, for raw_context.json `contributions`. --gh and
  * --gh-fixture read it by default; --stats-export only with --contributions,
@@ -2493,6 +2492,10 @@ function collectContributions(
   };
 }
 
+/**
+ * Gathers this person's work across local repos and/or GitHub into
+ * <out>/raw_context.json. Local only: never copy it into a deck.
+ */
 export function collect(options = {}, deps = {}) {
   if (!options.out) throw new WrappedError("collect needs --out <run-dir>");
   const now = deps.now ? new Date(deps.now) : new Date();
@@ -6002,74 +6005,189 @@ function personaBadge(ctx, persona) {
 /** With a persona banner the receipt keeps this many checks, so it fits a short screen. */
 export const RECEIPT_PERSONA_ROWS = 6;
 
-/** receipt: a CI run for the year, every stat a passing check, ending exit 0. */
-function ciVisual(ctx, name) {
-  const s = ctx.stats;
-  const n = (p) => resolveStat(s, p);
-  const prs = s.shipping_unit === "prs";
-  const persona = ctx.persona;
-  if (persona) return personaCiVisual(ctx, name, persona);
-  const rows = [
-    [
-      prs
-        ? countNoun(n("totals.merged_prs"), "merged PR", "merged PRs")
-        : countNoun(n("totals.commits"), "commit", "commits"),
-      prs ? "totals.merged_prs" : "totals.commits",
+/**
+ * The receipt's checks by id, each [label, stat, format, suffix, stat shown
+ * before the value]: the rows its own choice draws from, and the ids a
+ * receipt's `"rows": [...]` names in stories.json.
+ */
+function receiptRowCatalog(stats) {
+  const n = (p) => resolveStat(stats, p);
+  return {
+    merged_prs: [
+      countNoun(n("totals.merged_prs"), "merged PR", "merged PRs"),
+      "totals.merged_prs",
       "int",
     ],
-    [
+    commits: [
+      countNoun(n("totals.commits"), "commit", "commits"),
+      "totals.commits",
+      "int",
+    ],
+    contributions: [
+      countNoun(n("contributions.total"), "contribution", "contributions"),
+      "contributions.total",
+      "int",
+    ],
+    shipped: [
       countNoun(n("totals.shipped_builds"), "thing shipped", "things shipped"),
       "totals.shipped_builds",
       "int",
     ],
-    [
+    releases: [
       countNoun(n("totals.releases"), "release", "releases"),
       "totals.releases",
       "int",
     ],
-    [
+    streak: [
       "longest streak",
       "streak.days",
       "int",
       ` ${countNoun(n("streak.days"), "day", "days")}`,
     ],
-    [
+    dual_shift: ["dual-shift days", "patterns.dual_shift_days", "int"],
+    agents: ["with an agent", "agents.share_pct", "pct"],
+    eras_pace: [
+      "last vs first quarter",
+      "patterns.eras.first_to_last_pace",
+      "x",
+    ],
+    ytd_pace: ["vs last year", "ytd.pace", "x"],
+    busiest_week: [
       "busiest week",
       "biggest_week.count",
       "int",
-      ` ${unitShort(s, n("biggest_week.count"))}`,
+      ` ${unitShort(stats, n("biggest_week.count"))}`,
     ],
-    ["peak hour", "hours.peak_hour", "hour"],
-    ["shipping day", "weekday.top_name", "text"],
-    [
+    peak_hour: ["peak hour", "hours.peak_hour", "hour"],
+    shipping_day: ["shipping day", "weekday.top_name", "text"],
+    languages: [
       "top language",
       "languages.top_share_pct",
       "pct",
       "",
       "languages.top_name",
     ],
-    ["with an agent", "agents.share_pct", "pct"],
-    [
+    codebases: [
       countNoun(n("totals.codebases"), "codebase", "codebases"),
       "totals.codebases",
       "int",
     ],
-  ].filter(([, p, , , pre]) => {
-    const v = n(p);
-    if (pre && !n(pre)) return false;
-    return (
-      v !== null &&
-      v !== undefined &&
-      !(p === "totals.releases" && v === 0) &&
-      !(p === "agents.share_pct" && v === 0)
+  };
+}
+
+/** The ids a receipt's `"rows"` may name: receiptRowCatalog's keys, in its order. */
+export const RECEIPT_ROW_IDS = [
+  "merged_prs",
+  "commits",
+  "contributions",
+  "shipped",
+  "releases",
+  "streak",
+  "dual_shift",
+  "agents",
+  "eras_pace",
+  "ytd_pace",
+  "busiest_week",
+  "peak_hour",
+  "shipping_day",
+  "languages",
+  "codebases",
+];
+
+/** A row draws when its stat, and the stat shown before it, have a value. */
+function rowHasValue(stats, row) {
+  const has = (p) => {
+    const v = resolveStat(stats, p);
+    return v !== null && v !== undefined;
+  };
+  return has(row[1]) && (!row[4] || has(row[4]));
+}
+
+/**
+ * The rows a receipt's `"rows": [...]` names, in its order, or null when it
+ * names none. An unknown id, a repeat, a row whose stat this edition leaves
+ * null, or more than RECEIPT_PERSONA_ROWS is refused with the ids that draw.
+ */
+function namedReceiptRows(ctx, rows, i) {
+  if (rows === undefined) return null;
+  const catalog = receiptRowCatalog(ctx.stats);
+  const valid = RECEIPT_ROW_IDS.filter((id) =>
+    rowHasValue(ctx.stats, catalog[id]),
+  );
+  const ids = `rows for this deck: ${valid.join(", ")}`;
+  if (
+    !Array.isArray(rows) ||
+    !rows.length ||
+    rows.length > RECEIPT_PERSONA_ROWS ||
+    rows.some((id) => typeof id !== "string")
+  )
+    throw new WrappedError(
+      `Slide ${i + 1}: the receipt's "rows" is a list of 1 to ${RECEIPT_PERSONA_ROWS} row ids; ${ids}`,
     );
+  return rows.map((id, k) => {
+    if (!Object.hasOwn(catalog, id))
+      throw new WrappedError(
+        `Slide ${i + 1}: "${id}" is not a receipt row; ${ids}`,
+      );
+    if (rows.indexOf(id) !== k)
+      throw new WrappedError(
+        `Slide ${i + 1}: the receipt row "${id}" is named twice; ${ids}`,
+      );
+    if (!rowHasValue(ctx.stats, catalog[id]))
+      throw new WrappedError(
+        `Slide ${i + 1}: the receipt row "${id}" has no value in this edition's deck-stats.json (${catalog[id][1]}); ${ids}`,
+      );
+    return catalog[id];
   });
-  const body = rows
+}
+
+/** The receipt's check rows, staggered from `--i` `first`. */
+function receiptRowsHtml(ctx, rows, first) {
+  return rows
     .map(([label, p, f, suffix = "", pre], k) => {
       const lead = pre ? `${bindSpan(ctx, pre, "text")} ` : "";
-      return `<div class="cr an rise" style="--i:${k + 2}"><span><b>✓</b> ${label}</span><span>${lead}${bindSpan(ctx, p, f)}${suffix}</span></div>`;
+      return `<div class="cr an rise" style="--i:${k + first}"><span><b>✓</b> ${label}</span><span>${lead}${bindSpan(ctx, p, f)}${suffix}</span></div>`;
     })
     .join("");
+}
+
+/**
+ * receipt: a CI run for the year, every stat a passing check, ending exit 0.
+ * `rows` are the ids the slide names, else the receipt chooses its own.
+ */
+function ciVisual(ctx, name, rows = null) {
+  const s = ctx.stats;
+  const n = (p) => resolveStat(s, p);
+  const prs = s.shipping_unit === "prs";
+  const persona = ctx.persona;
+  if (persona) return personaCiVisual(ctx, name, persona, rows);
+  const catalog = receiptRowCatalog(s);
+  const chosen =
+    rows ??
+    [
+      prs ? "merged_prs" : "commits",
+      "shipped",
+      "releases",
+      "streak",
+      "busiest_week",
+      "peak_hour",
+      "shipping_day",
+      "languages",
+      "agents",
+      "codebases",
+    ]
+      .map((id) => catalog[id])
+      .filter(([, p, , , pre]) => {
+        const v = n(p);
+        if (pre && !n(pre)) return false;
+        return (
+          v !== null &&
+          v !== undefined &&
+          !(p === "totals.releases" && v === 0) &&
+          !(p === "agents.share_pct" && v === 0)
+        );
+      });
+  const body = receiptRowsHtml(ctx, chosen, 2);
   const who = escapeHtml(name ? `${name}’s` : "Your");
   const logo = ctx.logo
     ? `<div class="logo"><span class="lm">${ctx.logo.svg}</span><span>${escapeHtml(ctx.logo.label)}</span></div>`
@@ -6079,91 +6197,36 @@ function ciVisual(ctx, name) {
 
 /**
  * The receipt under a Builder Archetype banner: the persona's label and its
- * badge, then the six strongest non-zero checks, highest signal first.
+ * badge, then the rows the slide names, else the six strongest non-zero
+ * checks, highest signal first.
  */
-function personaCiVisual(ctx, name, persona) {
+function personaCiVisual(ctx, name, persona, rows = null) {
   const s = ctx.stats;
   const n = (p) => resolveStat(s, p);
   const prs = s.shipping_unit === "prs";
   const has = (p, min = 1) => typeof n(p) === "number" && n(p) >= min;
-  const candidates = [
+  const catalog = receiptRowCatalog(s);
+  const chosen =
+    rows ??
     [
-      true,
-      prs
-        ? countNoun(n("totals.merged_prs"), "merged PR", "merged PRs")
-        : countNoun(n("totals.commits"), "commit", "commits"),
-      prs ? "totals.merged_prs" : "totals.commits",
-      "int",
-    ],
-    [
-      has("totals.shipped_builds"),
-      countNoun(n("totals.shipped_builds"), "thing shipped", "things shipped"),
-      "totals.shipped_builds",
-      "int",
-    ],
-    [
-      has("streak.days", 2),
-      "longest streak",
-      "streak.days",
-      "int",
-      ` ${countNoun(n("streak.days"), "day", "days")}`,
-    ],
-    [
-      has("patterns.dual_shift_days", 2),
-      "dual-shift days",
-      "patterns.dual_shift_days",
-      "int",
-    ],
-    [
-      prs && has("agents.share_pct", 40),
-      "with an agent",
-      "agents.share_pct",
-      "pct",
-    ],
-    [
-      has("patterns.eras.first_to_last_pace", 1.2),
-      "last vs first quarter",
-      "patterns.eras.first_to_last_pace",
-      "x",
-    ],
-    [has("ytd.pace", 1.2), "vs last year", "ytd.pace", "x"],
-    [
-      has("totals.releases"),
-      countNoun(n("totals.releases"), "release", "releases"),
-      "totals.releases",
-      "int",
-    ],
-    [
-      has("biggest_week.count", 2),
-      "busiest week",
-      "biggest_week.count",
-      "int",
-      ` ${unitShort(s, n("biggest_week.count"))}`,
-    ],
-    [
-      Boolean(n("languages.top_name")),
-      "top language",
-      "languages.top_share_pct",
-      "pct",
-      "",
-      "languages.top_name",
-    ],
-    [
-      has("totals.codebases", 2),
-      countNoun(n("totals.codebases"), "codebase", "codebases"),
-      "totals.codebases",
-      "int",
-    ],
-    [true, "peak hour", "hours.peak_hour", "hour"],
-  ]
-    .filter(([ok, , p]) => ok && n(p) !== null && n(p) !== undefined)
-    .slice(0, RECEIPT_PERSONA_ROWS);
-  const body = candidates
-    .map(([, label, p, f, suffix = "", pre], k) => {
-      const lead = pre ? `${bindSpan(ctx, pre, "text")} ` : "";
-      return `<div class="cr an rise" style="--i:${k + 3}"><span><b>✓</b> ${label}</span><span>${lead}${bindSpan(ctx, p, f)}${suffix}</span></div>`;
-    })
-    .join("");
+      [true, prs ? "merged_prs" : "commits"],
+      [has("totals.shipped_builds"), "shipped"],
+      [has("streak.days", 2), "streak"],
+      [has("patterns.dual_shift_days", 2), "dual_shift"],
+      [prs && has("agents.share_pct", 40), "agents"],
+      [has("patterns.eras.first_to_last_pace", 1.2), "eras_pace"],
+      [has("ytd.pace", 1.2), "ytd_pace"],
+      [has("totals.releases"), "releases"],
+      [has("biggest_week.count", 2), "busiest_week"],
+      [Boolean(n("languages.top_name")), "languages"],
+      [has("totals.codebases", 2), "codebases"],
+      [true, "peak_hour"],
+    ]
+      .map(([ok, id]) => [ok, catalog[id]])
+      .filter(([ok, [, p]]) => ok && n(p) !== null && n(p) !== undefined)
+      .slice(0, RECEIPT_PERSONA_ROWS)
+      .map(([, row]) => row);
+  const body = receiptRowsHtml(ctx, chosen, 3);
   const who = escapeHtml(name ? `${name}’s` : "Your");
   const logo = ctx.logo
     ? `<div class="logo"><span class="lm">${ctx.logo.svg}</span><span>${escapeHtml(ctx.logo.label)}</span></div>`
@@ -6763,9 +6826,8 @@ function pixelsArt(ctx, spot) {
 /**
  * A year as a contribution graph's cells: one column of seven days (Monday
  * at the top) per week, in week order, each cell { doy, x, y } at `pitch`.
- * After `wrap` weeks the columns start again `gap` below, so the opener can
- * draw the year as two half-years; the contributions slide draws it in one
- * row of weeks, as GitHub does.
+ * After `wrap` weeks the columns start again `gap` below, so the opener and
+ * the contributions slide can draw the year as two half-years.
  */
 function yearGrid(year, days, { wrap = Infinity, pitch = 10, gap = 0 } = {}) {
   const offset = (new Date(Date.UTC(year, 0, 1)).getUTCDay() + 6) % 7;
@@ -6813,6 +6875,14 @@ function slideHtml(ctx, slide, i, total) {
   if (slide.pills !== undefined && kind !== "persona")
     throw new WrappedError(
       `Slide ${i + 1}: "pills" are the persona slide's; a ${kind} slide has none`,
+    );
+  if (slide.rows !== undefined && kind !== "receipt")
+    throw new WrappedError(
+      `Slide ${i + 1}: "rows" are the receipt's; a ${kind} slide has none`,
+    );
+  if (slide.trailer !== undefined && typeof slide.trailer !== "boolean")
+    throw new WrappedError(
+      `Slide ${i + 1}: "trailer" is true (the 20 s cut shows this slide) or false`,
     );
   if (kind === "persona" && !ctx.persona)
     throw new WrappedError(
@@ -6914,7 +6984,7 @@ function slideHtml(ctx, slide, i, total) {
       vis = codebasesVisual(ctx);
       break;
     case "receipt":
-      vis = ciVisual(ctx, ctx.name);
+      vis = ciVisual(ctx, ctx.name, namedReceiptRows(ctx, slide.rows, i));
       break;
     case "benchmark":
       vis = benchmarkVisual(ctx);
@@ -7006,7 +7076,7 @@ function slideHtml(ctx, slide, i, total) {
     if (!vis && !after) cls += " solo";
   }
   if (i === ctx.creditAt) body += CREDIT_HTML;
-  return `<section class="slide k-${kind} m-${look.mode} ty-${look.type}${cls}" data-kind="${kind}" data-dur="${dur}" style="${look.style}" aria-roledescription="slide" aria-label="${i + 1} of ${total}">${before}<div class="body">${body}</div></section>`;
+  return `<section class="slide k-${kind} m-${look.mode} ty-${look.type}${cls}" data-kind="${kind}"${slide.trailer ? ' data-trailer="true"' : ""} data-dur="${dur}" style="${look.style}" aria-roledescription="slide" aria-label="${i + 1} of ${total}">${before}<div class="body">${body}</div></section>`;
 }
 
 // -------------------------------------------------------------------- render
@@ -9259,6 +9329,19 @@ function takeFor(tune, html, deps = {}) {
   return pickTake(tune, deckTake(html), deps);
 }
 
+/**
+ * Refuses a deck whose `"trailer": true` slides, with the opener and the
+ * receipt, are more than the short cut holds, before anything is composed or
+ * written.
+ */
+function checkMarkedTrailer(slides) {
+  try {
+    markedTrailerSlides(slides);
+  } catch (error) {
+    throw new WrappedError(error.message);
+  }
+}
+
 /** An edited score fits a cut only with one section per slide of that cut. */
 function checkScoreFits(score, slideCount, cut) {
   if (score.sections.length !== slideCount)
@@ -9300,6 +9383,7 @@ export function music(options = {}, deps = {}) {
   const deckHtml = fs.readFileSync(options.html, "utf8");
   const slides = readSlides(deckHtml);
   if (!slides.length) throw new WrappedError("The deck has no slides");
+  if (cut === "short") checkMarkedTrailer(slides);
   const take = score ? {} : takeFor(tune, deckHtml, deps);
   // `deck` is what the interactive deck plays: every slide held for its own
   // time, nothing scaled down to fit a video.
@@ -9398,6 +9482,7 @@ export async function video(options = {}, deps = {}) {
   const slides = readSlides(html);
   if (!slides.length)
     throw new WrappedError("The deck has no slides to record");
+  if (cuts.includes("short")) checkMarkedTrailer(slides);
   // The deck's own take, unless --seed, --mood, --style or --score says otherwise.
   if (tune && !tune.score) {
     const take = takeFor(tune, html, deps);

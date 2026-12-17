@@ -44,6 +44,7 @@ export function readSlides(html) {
     return {
       index: i,
       kind: attr(attrs, "data-kind") ?? "custom",
+      trailer: attr(attrs, "data-trailer") === "true",
       durationMs: Math.max(1000, Number(attr(attrs, "data-dur")) || 7000),
       bg: bg.toLowerCase(),
       number: Number.isFinite(value) ? value : null,
@@ -96,7 +97,34 @@ export function isPersonaSlide(slide) {
 }
 
 /**
- * Picks the short cut, a five-act trailer in deck order (at most six slides):
+ * The short cut the deck chose with `"trailer": true` on its slides, or null
+ * when it marked none: the opener first, then the marked slides and the
+ * persona reveal in deck order, then the last receipt (each end and the
+ * reveal only when the deck has it). More than SHORT_CUT_SLIDES in all is
+ * refused, naming the slides.
+ */
+export function markedTrailerSlides(slides) {
+  if (!slides.some((s) => s.trailer)) return null;
+  const opener = slides.find((s) => s.kind === "opener");
+  const receipt = [...slides].reverse().find((s) => s.kind === "receipt");
+  const persona = slides.find(isPersonaSlide);
+  const picks = [
+    opener,
+    ...slides.filter(
+      (s) => (s.trailer || s === persona) && s !== opener && s !== receipt,
+    ),
+    receipt,
+  ].filter(Boolean);
+  if (picks.length > SHORT_CUT_SLIDES)
+    throw new Error(
+      `The 20 s trailer holds at most ${SHORT_CUT_SLIDES} slides, the opener, the persona and the receipt included, and this deck's has ${picks.length}: ${picks.map((s) => `slide ${s.index + 1} (${s.kind})`).join(", ")}. Take "trailer": true off ${picks.length - SHORT_CUT_SLIDES} of the marked slides and render again`,
+    );
+  return picks.map((s) => s.index);
+}
+
+/**
+ * Picks the short cut: the slides the deck marked (markedTrailerSlides), else
+ * a five-act trailer in deck order (at most six slides):
  * the opener; the Act I hook (benchmark, else ytd, else contributions, else a custom slide before
  * the first build, else shipped); the top build; the sharpest behavioural
  * clue (eras, hour, streak, week, agents, else a custom slide after the
@@ -104,6 +132,8 @@ export function isPersonaSlide(slide) {
  * or a hook fills the free places with its biggest remaining numbers.
  */
 export function shortCutSlides(slides) {
+  const marked = markedTrailerSlides(slides);
+  if (marked) return marked;
   const picked = new Set();
   const free = (s) => s && !picked.has(s.index);
   const take = (s) => {

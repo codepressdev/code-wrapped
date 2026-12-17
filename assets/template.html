@@ -2253,6 +2253,32 @@
       .cgk span:last-child {
         margin-left: 0.3em;
       }
+      /* video-safe leaves the panel wide and short: the two half-years sit
+         side by side as one row of weeks, as GitHub draws the year, so the
+         graph fills the panel's width. Each half sizes its own month labels,
+         as .cgi does above; the key's squares stay a cell of a half. */
+      html[data-mode="video-safe"] .cgi {
+        flex-flow: row wrap;
+        column-gap: 0.4em;
+        /* the panel's padding (3em), the gaps (1em) and two label rows
+           (2.6em) leave the rest of the height to one half-year */
+        max-width: calc((100cqh - 6.6em) * 268 / 68 * 2);
+      }
+      html[data-mode="video-safe"] .cgh {
+        flex: 1 1 0;
+        min-width: 0;
+        container-type: inline-size;
+      }
+      html[data-mode="video-safe"] .cgk {
+        flex-basis: 100%;
+        font-size: min(1em, 2.1cqw);
+        gap: calc(50cqw * 2 / 268);
+      }
+      html[data-mode="video-safe"] .cgk i {
+        width: calc(50cqw * 8 / 268);
+        height: calc(50cqw * 8 / 268);
+        border-radius: calc(50cqw * 1.6 / 268);
+      }
 
       /* focus: the problems the person chose, the top five themes as bars,
          each label over its own full-width bar so a long label wraps. Type

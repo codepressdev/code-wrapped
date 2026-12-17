@@ -179,6 +179,19 @@ function personaReveal(slides) {
   };
 }
 
+/** The slides the caption's Act I hook may come from, in the order it prefers them. */
+const HOOK_KINDS = ["benchmark", "ytd", "contributions"];
+
+/**
+ * "An" before a count spoken with a vowel sound (8, 11, 18, 80–89, 800–899,
+ * 11,000…), else "A": the count's leading group of three digits decides.
+ */
+export function countArticle(n) {
+  let lead = Math.floor(Math.abs(Number(n) || 0));
+  while (lead >= 1000) lead = Math.floor(lead / 1000);
+  return lead === 11 || lead === 18 || String(lead)[0] === "8" ? "An" : "A";
+}
+
 function clipWords(text, max) {
   if (text.length <= max) return text;
   const cut = text.slice(0, max - 1);
@@ -196,11 +209,13 @@ const sentence = (lines) => {
  * Returns { text, caption, altText, hashtags, scanText }.
  *
  * The caption is the slides' words in trailer order: the opener, the Builder
- * Archetype reveal, the Act I hook (benchmark, else ytd, else contributions), the persona's line,
- * then what shipped and the top build. Then, when the deck carries the credit,
- * the line with its address, then the hashtags, in at most CAPTION_MAX
- * characters. Whole sentences that do not fit are left out; when even the
- * first does not, hashtags go from the end before any words are clipped.
+ * Archetype reveal, the Act I hook (a hook slide marked for the trailer, else
+ * benchmark, else ytd, else contributions), the persona's line, then what
+ * shipped and the top build. Then, when the deck carries the credit, the line
+ * with its address, then the hashtags, in at most CAPTION_MAX characters.
+ * Hashtags go from the end until the first sentence fits; a sentence that
+ * still does not fit is left out and the next one tried. When none fits,
+ * hashtags go before any words are clipped.
  */
 export function buildCaption(slides, { year = null } = {}) {
   const lines = slides.map((s) => ({ kind: s.kind, lines: slideText(s.html) }));
@@ -221,9 +236,13 @@ export function buildCaption(slides, { year = null } = {}) {
 
   const persona = personaReveal(slides);
   const personaSlide = slides.find(isPersonaSlide);
+  // The Act I hook: the first slide of a hook kind marked for the trailer,
+  // else benchmark, else ytd, else contributions.
+  const marked = lines.find(
+    (l, i) => slides[i].trailer && HOOK_KINDS.includes(l.kind),
+  );
   const hook = sentence(
-    ["benchmark", "ytd", "contributions"].map(first).find((l) => l.length) ??
-      [],
+    marked?.lines ?? HOOK_KINDS.map(first).find((l) => l.length) ?? [],
   );
   const parts = [
     opener,
@@ -233,22 +252,31 @@ export function buildCaption(slides, { year = null } = {}) {
     sentence(first("shipped")),
     sentence(first("build")),
   ].filter(Boolean);
-  let tags = hashtags.slice();
-  let body = "";
-  let room = CAPTION_MAX;
-  for (;;) {
-    const tail = [creditLine, tags.join(" ")].filter(Boolean).join("\n\n");
-    room = CAPTION_MAX - (tail ? tail.length + 2 : 0);
-    body = "";
+  const roomFor = (list) => {
+    const tail = [creditLine, list.join(" ")].filter(Boolean).join("\n\n");
+    return CAPTION_MAX - (tail ? tail.length + 2 : 0);
+  };
+  // Whole sentences in order: one that does not fit is skipped, and a
+  // shorter one after it may still fit.
+  const fill = (room) => {
+    let out = "";
     for (const p of parts) {
-      const next = body ? `${body} ${p}` : p;
-      if (next.length > room) break;
-      body = next;
+      const next = out ? `${out} ${p}` : p;
+      if (next.length <= room) out = next;
     }
-    if (body || !parts.length || !tags.length) break;
+    return out;
+  };
+  let tags = hashtags.slice();
+  // The lead is worth more than hashtags: they go from the end until it
+  // fits. A lead too long even without them is skipped like any sentence.
+  if (parts.length && parts[0].length <= roomFor([]))
+    while (parts[0].length > roomFor(tags)) tags = tags.slice(0, -1);
+  let body = fill(roomFor(tags));
+  while (!body && parts.length && tags.length) {
     tags = tags.slice(0, -1);
+    body = fill(roomFor(tags));
   }
-  if (!body && parts.length) body = clipWords(parts[0], room);
+  if (!body && parts.length) body = clipWords(parts[0], roomFor(tags));
   const caption = [body, creditLine, tags.join(" ")]
     .filter(Boolean)
     .join("\n\n");
@@ -270,7 +298,7 @@ export function buildCaption(slides, { year = null } = {}) {
     .filter(Boolean)
     .map((s, i) => `${i + 1}. ${s}`);
   const altText = clipWords(
-    `A ${slides.length}-slide story video. ${slideSummaries.join(" ")}`,
+    `${countArticle(slides.length)} ${slides.length}-slide story video. ${slideSummaries.join(" ")}`,
     ALT_TEXT_MAX,
   );
 

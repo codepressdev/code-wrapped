@@ -106,6 +106,12 @@ Every slide takes an optional `caption`: one line of at most 80 characters, writ
 
 The 20-second video is a trailer of these acts: the opener, the Act I hook, the top build, the sharpest Act III clue, the `persona` and the `receipt` (`references/video.md`). A deck that follows the arc gets a trailer that does too.
 
+To choose the trailer yourself, add `"trailer": true` to the slides it should show. The trailer is then the opener, the marked slides and the `persona` in deck order, and the last `receipt`: at most 6 slides in all, the opener, persona and receipt included, so mark at most 3 when the deck has all three. `video --cuts short` (and `music --cut short`) refuses more, naming the slides; the full and feed cuts still record. Mark the slide that is most this person's: the contribution graph when its density is the flex, the one build they would demo. A marked `benchmark`, `ytd` or `contributions` slide is also the hook `caption.txt` uses. With no slide marked, the trailer picks its own as above.
+
+```trailer-slide
+{ "kind": "contributions", "trailer": true }
+```
+
 ## Focus, deep and cares
 
 With agents writing much of the code, the person's own messages to their agents say more about their year than their code style: which problems they chose, where they went deep, what they kept asking for. `collect --agent-history` gathers those messages from every source into `agent_history.json` (see step 2 of `SKILL.md`). You read it and write `focus.json`; `sanitize` counts it into `deck-stats.json` `focus`.
@@ -496,6 +502,34 @@ Left out: `benchmark` (the volume is the company's as much as theirs), `more` (t
 ```
 
 With a persona, the `receipt` opens on a Builder Archetype banner: the label, and `persona.badge` as its pill (28 characters at most as drawn). Without a badge the banner picks a positive fact itself: a global bound only at 5% or under, else a strong year-over-year or quarter-to-quarter pace, else what shipped. The receipt then keeps its six strongest checks so it fits a short screen. An older deck's `custom` slide captioned `$ whoami` still renders, and the 20-second cut treats it as the reveal.
+
+### The receipt's rows
+
+The receipt chooses its own checks: with a persona its six strongest, without one every non-zero stat. To choose them yourself, give the `receipt` slide `"rows"`: 1 to 6 ids, shown in that order, each value bound to `deck-stats.json`. Pick the checks that prove the archetype, and leave out a count that reads oddly for this person (a huge "things shipped" from many tiny builds, say).
+
+| id              | Check                                           | Stat                                            |
+| --------------- | ----------------------------------------------- | ----------------------------------------------- |
+| `merged_prs`    | merged PRs                                      | `totals.merged_prs`                             |
+| `commits`       | commits                                         | `totals.commits`                                |
+| `contributions` | contributions (the GitHub contribution graph's) | `contributions.total`                           |
+| `shipped`       | things shipped                                  | `totals.shipped_builds`                         |
+| `releases`      | releases                                        | `totals.releases`                               |
+| `streak`        | longest streak, in days                         | `streak.days`                                   |
+| `dual_shift`    | dual-shift days                                 | `patterns.dual_shift_days`                      |
+| `agents`        | with an agent                                   | `agents.share_pct`                              |
+| `eras_pace`     | last vs first quarter                           | `patterns.eras.first_to_last_pace`              |
+| `ytd_pace`      | vs last year                                    | `ytd.pace`                                      |
+| `busiest_week`  | busiest week                                    | `biggest_week.count`                            |
+| `peak_hour`     | peak hour                                       | `hours.peak_hour`                               |
+| `shipping_day`  | shipping day                                    | `weekday.top_name`                              |
+| `languages`     | top language and its share                      | `languages.top_name`, `languages.top_share_pct` |
+| `codebases`     | codebases                                       | `totals.codebases`                              |
+
+`render` refuses an unknown id, a repeat, more than 6, and a row whose stat is `null` in this edition (no contribution calendar, say), and lists the ids this deck can show. Leave `rows` out for the receipt's own choice.
+
+```receipt-slide
+{ "kind": "receipt", "rows": ["merged_prs", "contributions", "streak", "dual_shift", "eras_pace", "ytd_pace"] }
+```
 
 ## Telling a build as a capability
 
