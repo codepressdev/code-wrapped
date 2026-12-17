@@ -5456,7 +5456,7 @@ function personaCiVisual(ctx, name, persona) {
       "int",
     ],
     [
-      prs && has("agents.share_pct"),
+      prs && has("agents.share_pct", 40),
       "with an agent",
       "agents.share_pct",
       "pct",
