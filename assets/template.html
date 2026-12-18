@@ -2069,29 +2069,20 @@
       .cgraph .l0 {
         --lv: var(--line);
       }
+      /* more contributions, darker cell, in every mode, as contribution
+         graphs are read: pale and soft for a light day, deep and full for a
+         busy one */
       .cgraph .l1 {
-        --lv: oklch(from var(--a1) 0.5 min(c, 0.19) h);
+        --lv: oklch(from var(--a1) 0.86 calc(min(c, 0.19) * 0.45) h);
       }
       .cgraph .l2 {
-        --lv: oklch(from var(--a1) 0.62 min(c, 0.19) h);
+        --lv: oklch(from var(--a1) 0.72 calc(min(c, 0.19) * 0.75) h);
       }
       .cgraph .l3 {
-        --lv: oklch(from var(--a1) 0.74 min(c, 0.19) h);
+        --lv: oklch(from var(--a1) 0.57 min(c, 0.19) h);
       }
       .cgraph .l4 {
-        --lv: oklch(from var(--a1) 0.87 min(c, 0.19) h);
-      }
-      .m-light .cgraph .l1 {
-        --lv: oklch(from var(--a1) 0.78 min(c, 0.19) h);
-      }
-      .m-light .cgraph .l2 {
-        --lv: oklch(from var(--a1) 0.635 min(c, 0.19) h);
-      }
-      .m-light .cgraph .l3 {
-        --lv: oklch(from var(--a1) 0.52 min(c, 0.19) h);
-      }
-      .m-light .cgraph .l4 {
-        --lv: oklch(from var(--a1) 0.405 min(c, 0.19) h);
+        --lv: oklch(from var(--a1) 0.43 min(c, 0.19) h);
       }
       /* the lit days start dark over the empty grid, then light up week by
          week as the panel arrives; the last week is lit by 2 s of slide time */
