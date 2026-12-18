@@ -12,12 +12,16 @@
  *
  * Only words the person typed are kept: tool results, meta and system
  * notices, command wrappers, resumed-session summaries and machine briefs
- * are dropped. agent_history.json is LOCAL ONLY: it holds the person's own
+ * are dropped, as are every message of a session an agent or program drove
+ * and any long start that many sessions share (a template an automation or
+ * a platform wrote). agent_history.json is LOCAL ONLY: it holds the person's own
  * words, so it never goes into a deck, a publish or a commit.
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+import { inAgentWorkspace } from "./models.mjs";
 
 export const AGENT_HISTORY_FILE = "agent_history.json";
 export const AGENT_HISTORY_KIND = "code-wrapped-agent-history";
@@ -56,18 +60,152 @@ export const PLATFORM_NOTICE_PREFIXES = Object.freeze([
   "[AGENT DONE]",
   "Stop hook feedback:",
   "[Image:",
+  "[Usage limit reached",
+  "Your claude.ai usage limit",
 ]);
 
 const REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 
-/** Why a typed-looking message is not the person's own words, or null. */
-export function machineTextReason(text) {
+/** An opening lowercase tag, `<word_or-word` then `>` or a space: a harness's wrapper. */
+const TAG_LED_RE = /^<[a-z][a-z0-9_-]*[\s>]/;
+/** An opening bracketed header, `[` then 2 to 40 characters then `]`. */
+const BRACKET_LED_RE = /^\[[^\]\n]{2,40}\]/;
+/** A bracket-led message longer than this is a notice; a shorter one ("[wip] fix it") is typed. */
+export const BRACKET_NOTICE_MIN_CHARS = 120;
+
+function isJsonObject(t) {
+  if (!t.startsWith("{") || !t.endsWith("}")) return false;
+  try {
+    const v = JSON.parse(t);
+    return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why a typed-looking message is not the person's own words, or null. Only
+ * generic shapes live here: the agents' own notices, a tag-led message, a
+ * long bracket-led one and a bare JSON object. One tool's notice wording is
+ * the person's to add, with `ignore` (a `--history-ignore` file's patterns).
+ */
+export function machineTextReason(text, { ignore = [] } = {}) {
   const t = String(text ?? "").trim();
   if (!t) return "empty";
   if (t.length > BRIEF_MAX_CHARS) return "brief";
   for (const prefix of PLATFORM_NOTICE_PREFIXES)
     if (t.startsWith(prefix)) return prefix === "You are " ? "brief" : "notice";
+  if (t === "Tool loaded.") return "notice";
+  if (TAG_LED_RE.test(t)) return "notice";
+  if (BRACKET_LED_RE.test(t) && t.length > BRACKET_NOTICE_MIN_CHARS)
+    return "notice";
+  if (isJsonObject(t)) return "notice";
+  for (const pattern of ignore) if (pattern.test(t)) return "notice";
   return null;
+}
+
+/**
+ * A `--history-ignore` file: one regular expression a line, matched against
+ * the start of each message; blank lines and `#` comments are skipped.
+ * Returns the patterns and the numbers of the lines that do not compile.
+ */
+export function parseHistoryIgnore(text) {
+  const patterns = [];
+  const invalid = [];
+  String(text ?? "")
+    .split(/\r?\n/)
+    .forEach((raw, i) => {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) return;
+      try {
+        patterns.push(new RegExp(`^(?:${line})`));
+      } catch {
+        invalid.push(i + 1);
+      }
+    });
+  return { patterns, invalid };
+}
+
+const toSlash = (p) => String(p).replace(/\\/g, "/").replace(/\/+$/, "");
+
+/** A glob (`*`, `**`, `?`) as a regex over a whole slash path. */
+function globRegex(glob) {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === "*" && glob[i + 1] === "*") {
+      re += ".*";
+      i++;
+    } else if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+
+/**
+ * Whether `cwd` is under one of `dirs` (`--agent-dirs`: folders or globs,
+ * `~` for the home folder): the folder itself or anything below it.
+ */
+export function underAgentDirs(cwd, dirs, { home = os.homedir() } = {}) {
+  if (typeof cwd !== "string" || !cwd || !dirs?.length) return false;
+  const target = toSlash(cwd);
+  const ancestors = [];
+  for (let p = target; p; p = p.slice(0, Math.max(0, p.lastIndexOf("/"))))
+    ancestors.push(p);
+  return dirs.some((dir) => {
+    const d = toSlash(String(dir).replace(/^~(?=$|[\\/])/, () => home));
+    if (!d) return false;
+    const re = globRegex(d);
+    return ancestors.some((a) => re.test(a));
+  });
+}
+
+/** How many leading characters, whitespace collapsed, make a template's key. */
+export const TEMPLATE_PREFIX_CHARS = 30;
+/** A start is a template once it opens messages in this many sessions… */
+export const TEMPLATE_MIN_SESSIONS = 20;
+/** …and those messages run this long at the median: a short reply stays. */
+export const TEMPLATE_MIN_MEDIAN_CHARS = 120;
+
+/**
+ * A message's template key: its first TEMPLATE_PREFIX_CHARS, whitespace
+ * collapsed and every run of digits read as `#`, so "has 3 unread" and
+ * "has 12 unread" share one.
+ */
+export function templateKey(text) {
+  return String(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\d+/g, "#")
+    .slice(0, TEMPLATE_PREFIX_CHARS);
+}
+
+/**
+ * The template keys among `messages`: starts that open messages in at least
+ * TEMPLATE_MIN_SESSIONS sessions whose median length is at least
+ * TEMPLATE_MIN_MEDIAN_CHARS. An automation's fixed prompt, or a notice no
+ * rule names, repeats so; a short reply the person repeats does not.
+ */
+export function templateKeys(messages) {
+  const groups = new Map();
+  for (const m of messages) {
+    const key = templateKey(m.text);
+    const g = groups.get(key) ?? { sessions: new Set(), lengths: [] };
+    g.sessions.add(m.session);
+    g.lengths.push(m.text.length);
+    groups.set(key, g);
+  }
+  const keys = new Set();
+  for (const [key, g] of groups) {
+    if (g.sessions.size < TEMPLATE_MIN_SESSIONS) continue;
+    const sorted = g.lengths.sort((a, b) => a - b);
+    const mid = sorted.length >> 1;
+    const median =
+      sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    if (median >= TEMPLATE_MIN_MEDIAN_CHARS) keys.add(key);
+  }
+  return keys;
 }
 
 const isIso = (at) =>
@@ -86,8 +224,8 @@ function jsonLines(text) {
   return out;
 }
 
-function tally(skipped, reason) {
-  skipped[reason] = (skipped[reason] ?? 0) + 1;
+function tally(skipped, reason, n = 1) {
+  skipped[reason] = (skipped[reason] ?? 0) + n;
 }
 
 /**
@@ -96,11 +234,20 @@ function tally(skipped, reason) {
  * summary, no system reminder or command wrapper. `model` is the model of
  * the session's first assistant turn ({ model, at, session, cwd }), or null;
  * `cwd` (the folder it ran in, or null) never leaves this machine's memory.
+ * A transcript an agent or program drove keeps no messages (`agent-session`)
+ * and its model as before: a sub-agent's (sidechain) transcript, or one whose
+ * `entrypoint` starts with "sdk-" (`claude -p` and the SDKs; "cli" and any
+ * other value stay). `agent` says so; `cwd` is the first folder a turn
+ * names, for readAgentHistory's folder rules.
  */
 export function parseClaudeCodeSession(text, { session = null } = {}) {
   const messages = [];
   const skipped = {};
   let model = null;
+  let cwd = null;
+  let sidechainFile = null;
+  let sdk = false;
+  let sidechainRows = 0;
   for (const line of String(text ?? "").split(/\r?\n/)) {
     // Cheap pre-filter: assistant turns and tool output dwarf the rest, so
     // only the first assistant turn is parsed, for its model.
@@ -112,6 +259,15 @@ export function parseClaudeCodeSession(text, { session = null } = {}) {
     } catch {
       tally(skipped, "malformed");
       continue;
+    }
+    if (row?.type === "assistant" || row?.type === "user") {
+      if (cwd === null && typeof row.cwd === "string") cwd = row.cwd;
+      if (sidechainFile === null) sidechainFile = row.isSidechain === true;
+      if (
+        typeof row.entrypoint === "string" &&
+        row.entrypoint.startsWith("sdk-")
+      )
+        sdk = true;
     }
     if (row?.type === "assistant") {
       const id = row.message?.model;
@@ -134,7 +290,11 @@ export function parseClaudeCodeSession(text, { session = null } = {}) {
       continue;
     }
     if (row?.type !== "user" || row.message?.role !== "user") continue;
-    if (row.isMeta || row.isSidechain || row.isCompactSummary) {
+    if (row.isSidechain) {
+      sidechainRows += 1;
+      continue;
+    }
+    if (row.isMeta || row.isCompactSummary) {
       tally(skipped, "meta");
       continue;
     }
@@ -182,7 +342,12 @@ export function parseClaudeCodeSession(text, { session = null } = {}) {
       text: words,
     });
   }
-  return { messages, skipped, model };
+  const agent = sidechainFile === true || sdk;
+  if (sidechainRows)
+    tally(skipped, agent ? "agent-session" : "meta", sidechainRows);
+  if (agent && messages.length)
+    tally(skipped, "agent-session", messages.length);
+  return { messages: agent ? [] : messages, skipped, model, agent, cwd };
 }
 
 const CODEX_WRAPPERS = [
@@ -197,7 +362,12 @@ const CODEX_WRAPPERS = [
  * items). The person's words are the `user_message` events when the file
  * has them, else the user `message` items without the harness's wrappers.
  * `model` is the first turn context's model ({ model, at, session, cwd }), or
- * null.
+ * null. A session a program or agent drove keeps no messages
+ * (`agent-session`) and its model: a non-interactive run (`source` "exec",
+ * which `codex exec` and the SDK write, or an `originator` ending in exec)
+ * and a sub-agent thread (`source` an object with a `subagent` key). A plain
+ * `source` such as "cli" or "vscode" stays. `agent` says so, and `cwd` is the
+ * session's folder.
  */
 export function parseCodexSession(text, { session = null } = {}) {
   const rows = jsonLines(text);
@@ -205,6 +375,7 @@ export function parseCodexSession(text, { session = null } = {}) {
   let id = session;
   let started = null;
   let cwd = null;
+  let exec = false;
   let turn = null;
   const events = [];
   const items = [];
@@ -219,6 +390,16 @@ export function parseCodexSession(text, { session = null } = {}) {
       id = payload.id ?? id;
       started = payload.timestamp ?? row.timestamp ?? started;
       if (typeof payload.cwd === "string") cwd = payload.cwd;
+      const source = payload.source;
+      if (
+        /(?:^|_)exec$/i.test(String(payload.originator ?? "")) ||
+        source === "exec" ||
+        (source !== null &&
+          typeof source === "object" &&
+          !Array.isArray(source) &&
+          Object.keys(source).some((k) => k.toLowerCase() === "subagent"))
+      )
+        exec = true;
       continue;
     }
     if (!row.type && row.id && row.timestamp && !row.role) {
@@ -270,7 +451,8 @@ export function parseCodexSession(text, { session = null } = {}) {
     turn && id && isIso(turnAt)
       ? { model: turn.model, at: turnAt, session: String(id), cwd }
       : null;
-  return { messages, skipped, model };
+  if (exec && messages.length) tally(skipped, "agent-session", messages.length);
+  return { messages: exec ? [] : messages, skipped, model, agent: exec, cwd };
 }
 
 /**
@@ -404,6 +586,14 @@ export function weekOfYear(year, date) {
   return Math.floor((doy + offset) / 7);
 }
 
+/** The reasons `collect` reports a count for, in its order. */
+export const DROP_REASONS = Object.freeze([
+  "notice",
+  "brief",
+  "template",
+  "agent-session",
+]);
+
 /**
  * Reads every source and merges the year's messages into one history.
  * `zone` maps an ISO time to local parts ({year, date}). `claude` and `codex`
@@ -413,6 +603,12 @@ export function weekOfYear(year, date) {
  * and `links`: pairs of session ids from two sources that share a message
  * of LINK_MIN_WORDS or more words within two minutes, so one session seen
  * twice can count once. All of it is for agent/models.mjs, so no file is read twice.
+ * `ignore` holds the person's own notice patterns (parseHistoryIgnore), and
+ * `agentDirs` the folders (or globs) where their tools run agents: every
+ * message of a transcript there is dropped as `agent-session`. After the
+ * per-message rules and the dedupe, a message whose start is a template
+ * (templateKeys) is dropped too. `dropped` totals, over every
+ * source, the messages dropped for each of DROP_REASONS: counts only.
  */
 export function readAgentHistory({
   year,
@@ -420,6 +616,9 @@ export function readAgentHistory({
   claude = null,
   codex = null,
   files = [],
+  ignore = [],
+  agentDirs = [],
+  home = os.homedir(),
   readFile = (f) => fs.readFileSync(f, "utf8"),
 }) {
   const notBefore = Date.UTC(year, 0, 1) - 864e5;
@@ -486,14 +685,22 @@ export function readAgentHistory({
       } else
         for (const [k, v] of Object.entries(skipped))
           report.skipped[k] = (report.skipped[k] ?? 0) + v;
-      for (const parsedMessage of parsed.messages) {
+      // A transcript that ran in an agent tool's folder: the workspace
+      // models.mjs knows, or one the person named with --agent-dirs.
+      const agentCwd =
+        !parsed.agent &&
+        (inAgentWorkspace(parsed.cwd) ||
+          underAgentDirs(parsed.cwd, agentDirs, { home }));
+      if (agentCwd && parsed.messages.length)
+        tally(report.skipped, "agent-session", parsed.messages.length);
+      for (const parsedMessage of agentCwd ? [] : parsed.messages) {
         // Every source gets the same reminder strip and brief and notice
         // filter, exports included.
         const m = {
           ...parsedMessage,
           text: String(parsedMessage.text).replace(REMINDER_RE, "").trim(),
         };
-        const reason = machineTextReason(m.text);
+        const reason = machineTextReason(m.text, { ignore });
         if (reason) {
           tally(report.skipped, reason);
           continue;
@@ -523,16 +730,31 @@ export function readAgentHistory({
         seenInSession.add(inSession);
         twins.push({ o, t, session: m.session });
         seenText.set(key, twins);
-        kept.push({ ...m, date: local.date });
+        kept.push({ message: { ...m, date: local.date }, report });
         report.messages += 1;
       }
     }
     sources.push(report);
   }
-  kept.sort(
+  // Last, across every source: a long start many sessions share is a
+  // template (an automation's fixed prompt, a notice no prefix names).
+  const templates = templateKeys(kept.map((k) => k.message));
+  const messages = [];
+  for (const { message, report } of kept) {
+    if (templates.has(templateKey(message.text))) {
+      report.messages -= 1;
+      tally(report.skipped, "template");
+      continue;
+    }
+    messages.push(message);
+  }
+  messages.sort(
     (a, b) => a.at.localeCompare(b.at) || a.session.localeCompare(b.session),
   );
-  return { messages: kept, sources, transcripts, lines, links };
+  const dropped = Object.fromEntries(DROP_REASONS.map((r) => [r, 0]));
+  for (const report of sources)
+    for (const r of DROP_REASONS) dropped[r] += report.skipped[r] ?? 0;
+  return { messages, sources, transcripts, lines, links, dropped };
 }
 
 /** Counts only, for raw_context.json: {messages, sessions, first, last, by_week}. */

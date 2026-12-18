@@ -251,9 +251,30 @@ export type AgentSkipped = Record<string, number>;
 export declare const AGENT_HISTORY_FILE: string;
 export declare const BRIEF_MAX_CHARS: number;
 export declare const PLATFORM_NOTICE_PREFIXES: readonly string[];
+/** Leading characters, whitespace collapsed, that key a repeated template. */
+export declare const TEMPLATE_PREFIX_CHARS: number;
+/** A start that opens messages in this many sessions can be a template… */
+export declare const TEMPLATE_MIN_SESSIONS: number;
+/** …when those messages run this long at the median. */
+export declare const TEMPLATE_MIN_MEDIAN_CHARS: number;
+/** The reasons collect reports a dropped count for. */
+export declare const DROP_REASONS: readonly [
+  "notice",
+  "brief",
+  "template",
+  "agent-session",
+];
 export declare const LOCAL_ONLY_FILES: readonly string[];
 /** Why a message is not the person's own words ("brief", "notice", "empty"), or null. */
-export declare function machineTextReason(text: string): string | null;
+export declare function machineTextReason(
+  text: string,
+  options?: { ignore?: RegExp[] },
+): string | null;
+/** A --history-ignore file: its patterns, and the numbers of lines that do not compile. */
+export declare function parseHistoryIgnore(text: string): {
+  patterns: RegExp[];
+  invalid: number[];
+};
 /** The model behind one local session: its first assistant turn's (Claude Code) or turn context's (Codex). */
 export interface SessionModel {
   model: string;
@@ -269,6 +290,10 @@ export declare function parseClaudeCodeSession(
   messages: AgentMessage[];
   skipped: AgentSkipped;
   model: SessionModel | null;
+  /** The transcript records that an agent or program drove it (a Claude Code sidechain or SDK run, a Codex exec run or sub-agent thread). */
+  agent: boolean;
+  /** The folder it ran in, or null: never leaves this machine's memory. */
+  cwd: string | null;
 };
 export declare function parseCodexSession(
   text: string,
@@ -277,6 +302,10 @@ export declare function parseCodexSession(
   messages: AgentMessage[];
   skipped: AgentSkipped;
   model: SessionModel | null;
+  /** The transcript records that an agent or program drove it (a Claude Code sidechain or SDK run, a Codex exec run or sub-agent thread). */
+  agent: boolean;
+  /** The folder it ran in, or null: never leaves this machine's memory. */
+  cwd: string | null;
 };
 /** Every v1 record of an export file, with its type (a missing one is "message"). */
 export declare function exportRecords(text: string): {
@@ -325,6 +354,8 @@ export interface AgentHistory {
   lines: Array<Record<string, unknown> & { type: string }>;
   /** Pairs of session ids from two sources that share a typed message. */
   links: Array<[string, string]>;
+  /** Messages dropped over every source, per reason: counts only. */
+  dropped: Record<(typeof DROP_REASONS)[number], number>;
 }
 export declare function readAgentHistory(options: {
   year: number;
@@ -332,6 +363,11 @@ export declare function readAgentHistory(options: {
   claude?: string | null;
   codex?: string | null;
   files?: string[];
+  /** The person's own notice patterns (parseHistoryIgnore). */
+  ignore?: RegExp[];
+  /** Folders or globs where the person's tools run agents (--agent-dirs). */
+  agentDirs?: string[];
+  home?: string;
   readFile?: (file: string) => string;
 }): AgentHistory;
 export interface AgentHistorySummary {

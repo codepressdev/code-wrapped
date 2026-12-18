@@ -84,6 +84,8 @@ const ORCHESTRATOR_SKEW_MS = 2 * 60 * 1000;
 export function inOrchestratorWorkspace(cwd) {
   return typeof cwd === "string" && ORCHESTRATOR_WORKSPACE_RE.test(cwd);
 }
+/** The same test under a tool-neutral name, for agent/history.mjs. */
+export const inAgentWorkspace = inOrchestratorWorkspace;
 
 const NAMESPACES = {
   anthropic: "claude",

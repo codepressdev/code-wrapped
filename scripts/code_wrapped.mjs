@@ -67,6 +67,7 @@ import {
   agentHistoryDocument,
   agentHistorySummary,
   agentHomes,
+  parseHistoryIgnore,
   readAgentHistory,
 } from "./agent/history.mjs";
 import {
@@ -161,13 +162,18 @@ export {
   BRIEF_MAX_CHARS,
   claudeCodeFiles,
   codexFiles,
+  DROP_REASONS,
   exportRecords,
   machineTextReason,
   parseAgentHistoryExport,
   parseClaudeCodeSession,
   parseCodexSession,
+  parseHistoryIgnore,
   PLATFORM_NOTICE_PREFIXES,
   readAgentHistory,
+  TEMPLATE_MIN_MEDIAN_CHARS,
+  TEMPLATE_MIN_SESSIONS,
+  TEMPLATE_PREFIX_CHARS,
   weekOfYear,
 } from "./agent/history.mjs";
 export {
@@ -2569,6 +2575,16 @@ export function collect(options = {}, deps = {}) {
   for (const f of historyFiles)
     if (!fs.existsSync(f))
       throw new WrappedError(`--agent-history ${f} does not exist`);
+  // --history-ignore <file> (repeatable): the person's own notice patterns,
+  // one regular expression a line; --agent-dirs (repeatable): folders or
+  // globs where their tools run agents.
+  const flagList = (name) =>
+    [options[name]].flat().filter((v) => typeof v === "string" && v);
+  const ignoreFiles = flagList("history-ignore").map((f) => path.resolve(f));
+  for (const f of ignoreFiles)
+    if (!fs.existsSync(f))
+      throw new WrappedError(`--history-ignore ${f} does not exist`);
+  const agentDirs = flagList("agent-dirs");
   const yearsNotCollected = [];
   for (let y = year - 3; y < firstYear; y += 1) yearsNotCollected.push(y);
   const groups = (
@@ -2927,6 +2943,15 @@ export function collect(options = {}, deps = {}) {
         env: deps.env ?? process.env,
         home: deps.home ?? os.homedir(),
       });
+    const ignore = [];
+    for (const f of ignoreFiles) {
+      const parsed = parseHistoryIgnore(fs.readFileSync(f, "utf8"));
+      ignore.push(...parsed.patterns);
+      for (const line of parsed.invalid)
+        log(
+          `warning: --history-ignore ${f}: line ${line} is not a valid regular expression; skipped`,
+        );
+    }
     let history;
     try {
       history = readAgentHistory({
@@ -2935,6 +2960,9 @@ export function collect(options = {}, deps = {}) {
         claude: homes.claude,
         codex: homes.codex,
         files: historyFiles,
+        ignore,
+        agentDirs,
+        home: deps.home ?? os.homedir(),
       });
     } catch (error) {
       throw new WrappedError(error.message);
@@ -2943,6 +2971,12 @@ export function collect(options = {}, deps = {}) {
       log(
         `agent history: ${src.source}: ${src.messages} message${src.messages === 1 ? "" : "s"} from ${src.read} file${src.read === 1 ? "" : "s"}${src.duplicates ? `, ${src.duplicates} already counted` : ""}`,
       );
+    // Counts only: never a word of what was dropped.
+    log(
+      `agent history: dropped ${Object.entries(history.dropped)
+        .map(([reason, n]) => `${reason} ${n}`)
+        .join(", ")}`,
+    );
     const models = modelHistory({
       transcripts: history.transcripts,
       lines: history.lines,
@@ -5724,7 +5758,7 @@ function modelRelabels(ctx, slide, i) {
 
 /** What the footnote calls each kind of session counted. */
 const MODEL_COUNTED_WORDS = {
-  projects: "Orchestrator projects",
+  projects: "agent projects",
   workers: "worker agents",
   chats: "web chats",
   local: "agent sessions on your machines",
@@ -10685,7 +10719,14 @@ const BOOLEAN_FLAGS = new Set([
   "new",
   "new-music",
 ]);
-const REPEATABLE = new Set(["group", "layer", "add", "agent-history"]);
+const REPEATABLE = new Set([
+  "group",
+  "layer",
+  "add",
+  "agent-history",
+  "history-ignore",
+  "agent-dirs",
+]);
 /** Flags that stand alone or take a value: `--agent-history [file.jsonl]`. */
 const OPTIONAL_VALUE = new Set(["agent-history"]);
 
@@ -10727,6 +10768,7 @@ export const USAGE = `code_wrapped.mjs <command> [options]
             [--gh | --gh-fixture f.json | --stats-export f.json [--contributions]] [--fresh] [--author emails,handles] [--timezone tz]
             [--group name=selector[:full|generalized|metrics-only]]... [--default-privacy mode]
             [--redact-terms a,b] [--layer '<glob>=<layer>']... [--agent-history [export.jsonl]]...
+            [--history-ignore patterns.txt]... [--agent-dirs <folder or glob>]...
   sanitize  --run-dir <dir> [--split-by-group]
   media     --run-dir <dir> [--max-per-build 3] [--approve id,id] [--gh-fixture f.json | --stats-export f.json]
             [--add build=file[,build=file]]...   (your own png, jpg, webp, gif, mp4, webm or mov)
