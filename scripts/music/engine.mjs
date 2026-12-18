@@ -2050,8 +2050,12 @@ export function snapBars(durations, bpm, capMs, floorMs) {
   return bars;
 }
 
-/** The longest cut that is a trailer: its slides hold only a bar or two each. */
-const TRAILER_MAX_MS = 20_000;
+/**
+ * The longest cut that is a trailer, and the short video cut's cap: its slides
+ * hold only a few bars each. It lives here because this file imports nothing;
+ * the video schedule's SHORT_CAP_MS and the music's CUT_LIMITS read it.
+ */
+export const TRAILER_MAX_MS = 30_000;
 /** The closing cadence's level after a short last body in a trailer. */
 const SOFT_CADENCE = 0.7;
 /**

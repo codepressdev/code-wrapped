@@ -3006,7 +3006,7 @@
         const MODES = ["interactive", "video", "video-safe"];
         const reduce = matchMedia("(prefers-reduced-motion: reduce)");
         const durations = slides.map((s) =>
-          Math.max(1000, Number(s.dataset.dur) || 7000),
+          Math.max(1000, Number(s.dataset.dur) || 9500),
         );
         barsEl.innerHTML = slides.map(() => "<span><i></i></span>").join("");
         for (const n of document.querySelectorAll("[data-count]"))
@@ -3302,7 +3302,7 @@
         const dls = document.getElementById("dls");
         const CUTS = [
           ["wrapped-9x16.mp4", "Vertical (9:16)"],
-          ["wrapped-9x16-short.mp4", "20-second cut"],
+          ["wrapped-9x16-short.mp4", "30-second cut"],
           ["wrapped-4x5.mp4", "Feed (4:5)"],
         ];
         const listed = (root.dataset.videos || "").split(/\s+/);

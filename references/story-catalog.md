@@ -107,7 +107,9 @@ Use `custom` for anything else: an Act I hook on craft or momentum, an Act III p
 
 Every slide takes an optional `caption`: one line of at most 80 characters, written as a command or a code comment, with numbers bound like any copy (`"caption": "// {{streak.days}} days, no breaks"`). `"caption": null` hides it. Leave it out for the kind's own caption.
 
-The 20-second video is a trailer of these acts: the opener, the Act I hook, the top build, the sharpest Act III clue, the `persona` and the `receipt` (`references/video.md`). A deck that follows the arc gets a trailer that does too.
+Each slide holds long enough to read: the opener 6 s, a `build`, `receipt`, `more` or `persona` slide 11.5 s, and every other kind 9.5 s. The deck snaps each hold to whole bars of its music, so at any built-in tempo an ordinary slide stays on screen at least 8 s and a big one at least 10 s. The full video keeps these holds (up to 140 s in all); the 30-second trailer shortens them. Leave `duration_ms` out to use them; set it (2500 to 20000 ms) only for a slide that needs more or less time than its kind, and the deck uses it as given.
+
+The 30-second video is a trailer of these acts: the opener, the Act I hook, the top build, the sharpest Act III clue, the `persona` and the `receipt` (`references/video.md`). A deck that follows the arc gets a trailer that does too.
 
 To choose the trailer yourself, add `"trailer": true` to the slides it should show. The trailer is then the opener, the marked slides and the `persona` in deck order, and the last `receipt`: at most 6 slides in all, the opener, persona and receipt included, so mark at most 3 when the deck has all three. `video --cuts short` (and `music --cut short`) refuses more, naming the slides; the full and feed cuts still record. Mark the slide that is most this person's: the contribution graph when its density is the flex, the one build they would demo. A marked `benchmark`, `ytd` or `contributions` slide is also the hook `caption.txt` uses. With no slide marked, the trailer picks its own as above.
 
@@ -538,7 +540,7 @@ Left out: `benchmark` (the volume is the company's as much as theirs), `more` (t
 }
 ```
 
-With a persona, the `receipt` opens on a Builder Archetype banner: the label, and `persona.badge` as its pill (28 characters at most as drawn). Without a badge the banner picks a positive fact itself: a global bound only at 5% or under, else a strong year-over-year or quarter-to-quarter pace, else what shipped. The receipt then keeps its six strongest checks so it fits a short screen. An older deck's `custom` slide captioned `$ whoami` still renders, and the 20-second cut treats it as the reveal.
+With a persona, the `receipt` opens on a Builder Archetype banner: the label, and `persona.badge` as its pill (28 characters at most as drawn). Without a badge the banner picks a positive fact itself: a global bound only at 5% or under, else a strong year-over-year or quarter-to-quarter pace, else what shipped. The receipt then keeps its six strongest checks so it fits a short screen. An older deck's `custom` slide captioned `$ whoami` still renders, and the 30-second cut treats it as the reveal.
 
 ### The receipt's rows
 

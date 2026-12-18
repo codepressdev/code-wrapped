@@ -1050,7 +1050,7 @@ export interface StorySlide {
   labels?: Partial<Record<ProviderId, string>>;
   /** receipt only: the rows it shows, in order, by id (RECEIPT_ROW_IDS), at most RECEIPT_PERSONA_ROWS. */
   rows?: string[];
-  /** true puts the slide in the 20 s trailer, with the opener, the persona and the receipt. */
+  /** true puts the slide in the 30 s trailer (SHORT_CAP_MS), with the opener, the persona and the receipt. */
   trailer?: boolean;
 }
 
@@ -1793,7 +1793,7 @@ export declare function scaleDurations(
   durations: number[],
   options?: { capMs?: number; floorMs?: number },
 ): number[];
-/** The 20 s cut: the slides marked trailer, else a five-act trailer in deck order: opener, hook, top build, a behavioural clue, the persona and the receipt (at most six). */
+/** The short cut (up to SHORT_CAP_MS, 30 s): the slides marked trailer, else a five-act trailer in deck order: opener, hook, top build, a behavioural clue, the persona and the receipt (at most six). */
 export declare function shortCutSlides(slides: DeckSlide[]): number[];
 /** The marked trailer's slide indexes, or null when no slide is marked; throws past six. */
 export declare function markedTrailerSlides(
@@ -1807,6 +1807,29 @@ export declare function slideTimeAt(
 export declare function framesFor(holds: number[], fps?: number): number[];
 export declare function framesOnGrid(holds: number[], fps?: number): number[];
 export declare function cutCapMs(cut: string): number;
+/** The longest the full cut may run, in ms: 140 s (2 min 20 s, X's limit for a standard account). */
+export declare const FULL_CAP_MS: number;
+/** The longest the short cut (the trailer) may run, in ms: 30 s, the music engine's TRAILER_MAX_MS. */
+export declare const SHORT_CAP_MS: number;
+/** The least a slide is on screen in a video cut, in ms. */
+export declare const MIN_SLIDE_MS: number;
+/** The most slides the short cut holds. */
+export declare const SHORT_CUT_SLIDES: number;
+/** The hold of a slide without a readable data-dur, in ms: an ordinary slide's default. */
+export declare const FALLBACK_HOLD_MS: number;
+/** A length in ms as people read it: "30 s", "2 min 20 s". */
+export declare function formatCap(ms: number): string;
+/** The shortest and longest a slide may hold, in ms, its duration_ms included. */
+export declare const MIN_HOLD_MS: number;
+export declare const MAX_HOLD_MS: number;
+/** Default holds in ms: the opener, a build, receipt, more or persona slide, and every other kind. */
+export declare const DEFAULT_HOLDS: Readonly<{
+  opener: number;
+  big: number;
+  ordinary: number;
+}>;
+/** A slide's hold when its story gives no duration_ms, in ms. */
+export declare function defaultHoldMs(kind: string): number;
 export declare function cutPlan(
   slides: DeckSlide[],
   cut: "full" | "short",

@@ -1,6 +1,6 @@
 /**
  * Web copies of cuts too large for hosting. CodePress hosting serves each
- * file up to 20 MiB, and a 60 s cut at the social bitrate can be larger, so
+ * file up to 20 MiB, and a full cut (up to 140 s) at the social bitrate can be larger, so
  * `publish` re-encodes such a cut into a private temp folder at a bitrate
  * worked out from its length, aiming under ~19 MiB: H.264, the same frame
  * size and rate, the audio kept, `+faststart`. The person's own files are

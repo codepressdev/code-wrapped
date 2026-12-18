@@ -14,15 +14,15 @@ Options: `--manifest` and `--media-manifest` (default: the files next to `--stat
 
 | File                     | Size      | Post it to                                    | Length                                                                     |
 | ------------------------ | --------- | --------------------------------------------- | -------------------------------------------------------------------------- |
-| `wrapped-9x16.mp4`       | 1080×1920 | Reels, TikTok, YouTube Shorts, Stories        | every slide at its hold time, 60 s at most                                 |
-| `wrapped-9x16-short.mp4` | 1080×1920 | Stories and quick posts                       | 20 s at most: a five-act trailer of up to six slides (below)               |
+| `wrapped-9x16.mp4`       | 1080×1920 | Reels, TikTok, YouTube Shorts                 | every slide at its hold time, 140 s (2 min 20 s) at most                   |
+| `wrapped-9x16-short.mp4` | 1080×1920 | Stories and quick posts                       | 30 s at most: a five-act trailer of up to six slides (below)               |
 | `wrapped-4x5.mp4`        | 1080×1350 | X, LinkedIn and Instagram feed posts          | the full cut, the 9:16 stage centred on each slide's own background colour |
 | `cover.png`              | 1080×1920 | the cover or thumbnail frame, where asked for | the opener once its tag has swung in                                       |
 | `caption.txt`            | text      | the post's caption, alt text and hashtags     | the archetype-led caption, the credit address and hashtags, in 280 chars   |
 
-The 20-second cut is the slides the deck marked with `"trailer": true`, when it marked any: the opener first, then the marked slides and the `persona` reveal in deck order, then the last `receipt` (each end and the reveal only when the deck has it). That is at most six slides, the opener, persona and receipt included; a deck that marks more is refused before anything is recorded when the run includes the short cut, with the slides named, and nothing is written. The full and feed cuts are every slide either way and record whatever is marked.
+The 30-second cut is the slides the deck marked with `"trailer": true`, when it marked any: the opener first, then the marked slides and the `persona` reveal in deck order, then the last `receipt` (each end and the reveal only when the deck has it). That is at most six slides, the opener, persona and receipt included; a deck that marks more is refused before anything is recorded when the run includes the short cut, with the slides named, and nothing is written. The full and feed cuts are every slide either way and record whatever is marked.
 
-With no slide marked, the 20-second cut is a trailer of the deck's five acts, in deck order and never more than six slides:
+With no slide marked, the 30-second cut is a trailer of the deck's five acts, in deck order and never more than six slides:
 
 1. the opener;
 2. the Act I hook: `benchmark` when the deck has it, else `ytd`, else `contributions`, else a `custom` slide you placed before the first build, else `shipped`;
@@ -35,11 +35,11 @@ A deck without a persona, a hook or a build fills each free place with its bigge
 
 The names never change. They never include a repo, edition or person's name, so the file name itself cannot leak anything.
 
-When a full deck runs over 60 s, every slide's hold is scaled down by the same factor, and no slide gets less than 2 s. With the original score, each scaled hold is then snapped to whole bars of the music's tempo, never past the cut's cap and never under 2 s, so every slide change lands on a bar line (see Music). Entrance animations still play at their natural speed; the rest of each slide moves faster so its progress bar fills.
+The full cut may run up to 140 s (2 min 20 s), so a deck of default holds usually keeps every slide's own hold: a 14-slide deck runs about 120 to 140 s. At some tempos its bars add up a little past 140 s, and the cut then takes a bar off a few slides, each still 8 s or more. 140 s is the longest video X takes from a standard account; Instagram Reels and YouTube Shorts take up to 3 minutes, and TikTok and LinkedIn take longer still, so the full cut posts whole to each of them. A Story splits anything over 60 s into clips, so post the 30-second cut there. When a full deck runs over 140 s, or a trailer over 30 s, every slide's hold is scaled down by the same factor, and no slide gets less than 2 s. With the original score, each scaled hold is then snapped to whole bars of the music's tempo, never past the cut's cap and never under 2 s, so every slide change lands on a bar line (see Music). Entrance animations still play at their natural speed; the rest of each slide moves faster so its progress bar fills.
 
 ## Encoding
 
-H.264 High profile, `yuv420p`, constant 30 fps, BT.709 colour, a keyframe every 2 s, `+faststart` (the index sits before the media, so a post starts playing at once), and an AAC stereo track at 48 kHz. Video is capped at 4 Mbit/s, which keeps a 60 s cut well under 50 MB, below every upload limit of the networks above.
+H.264 High profile, `yuv420p`, constant 30 fps, BT.709 colour, a keyframe every 2 s, `+faststart` (the index sits before the media, so a post starts playing at once), and an AAC stereo track at 48 kHz. Video is capped at 4 Mbit/s, which keeps a 140 s cut at about 70 MB (75 MB with the audio track), well below X's 512 MB and every other upload limit of the networks above.
 
 No metadata: `-map_metadata -1`, `-fflags +bitexact` (no encoder name), and x264's settings note is removed from the stream. `cover.png` keeps only the chunks it needs to draw, so it has no text, time or EXIF data.
 

@@ -8,7 +8,7 @@ export const SIZES = {
   "9x16": { width: 1080, height: 1920 },
   "4x5": { width: 1080, height: 1350 },
 };
-/** Keeps a 60 s cut well under 50 MB with room for the audio track. */
+/** Keeps a full cut (140 s at most) at about 70 MB, with room for the audio track. */
 export const MAX_VIDEO_KBPS = 4000;
 export const AUDIO_FADE_S = 1;
 

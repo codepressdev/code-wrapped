@@ -15,7 +15,7 @@
 // benchmark and the year-to-date jump, capability-level builds, the eras, a
 // Builder Archetype and the receipt that wears it), renders and audits it,
 // checks a persona carrying a hidden name is refused, and scores its
-// 20-second trailer.
+// 30-second trailer.
 //
 // It also composes the deck's original music (the `music` command, which needs
 // no ffmpeg) and checks the WAV it writes: header, length and peak.
@@ -40,7 +40,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { cutPlan, readSlides } from "./code_wrapped.mjs";
+import {
+  cutPlan,
+  FULL_CAP_MS,
+  readSlides,
+  SHORT_CAP_MS,
+} from "./code_wrapped.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(HERE, "code_wrapped.mjs");
@@ -717,7 +722,7 @@ check(
 );
 
 check(
-  "the five-act deck's 20-second trailer is scored: opener, benchmark, build, eras, persona, receipt",
+  "the five-act deck's 30-second trailer is scored: opener, benchmark, build, eras, persona, receipt",
   () => {
     const printed = ok([
       "music",
@@ -733,7 +738,7 @@ check(
       plan.picks.map((i) => slides[i].kind),
       ["opener", "benchmark", "build", "eras", "persona", "receipt"],
     );
-    assert.ok(plan.durationMs <= 20_000);
+    assert.ok(plan.durationMs <= SHORT_CAP_MS);
     assert.equal(
       JSON.parse(printed).sections.length,
       6,
@@ -743,7 +748,10 @@ check(
     ok(["music", "--html", deck.fiveAct, "--cut", "short", "--out", wav]);
     const bytes = readFileSync(wav);
     const seconds = bytes.readUInt32LE(40) / 4 / 48000;
-    assert.ok(seconds <= 20.01 && seconds >= 12, `${seconds} s for six slides`);
+    assert.ok(
+      seconds <= SHORT_CAP_MS / 1000 + 0.01 && seconds >= 12,
+      `${seconds} s for six slides`,
+    );
   },
 );
 
@@ -801,12 +809,12 @@ check("music writes a valid 48 kHz stereo 16-bit WAV, with no ffmpeg", () => {
   const data = bytes.readUInt32LE(40);
   assert.equal(bytes.length, 44 + data);
   // The music is the full cut: every slide whole bars of one tempo, at least
-  // 2 s each, 60 s at most.
+  // 2 s each, the full cut's cap (140 s) at most.
   const html = readFileSync(deck.html, "utf8");
   const slides = [...html.matchAll(/<section\b[^>]*\bdata-dur="(\d+)"/g)];
   const seconds = data / 4 / 48000;
   assert.ok(
-    seconds <= 60.01 && seconds >= 2 * slides.length,
+    seconds <= FULL_CAP_MS / 1000 + 0.01 && seconds >= 2 * slides.length,
     `${seconds} s of music for ${slides.length} slides`,
   );
   let peak = 0;

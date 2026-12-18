@@ -5,10 +5,32 @@
  * before a browser starts and tests need neither Chrome nor ffmpeg.
  */
 
+import { TRAILER_MAX_MS } from "../music/engine.mjs";
+
 export const DEFAULT_FPS = 30;
-export const FULL_CAP_MS = 60_000;
-export const SHORT_CAP_MS = 20_000;
+/**
+ * The longest the full cut may run: 2 min 20 s, the longest video X takes
+ * from a standard account. A deck of default holds fits whole, so the video
+ * keeps every slide's deck hold instead of squeezing it.
+ */
+export const FULL_CAP_MS = 140_000;
+/** The longest the short cut (the trailer) may run: the music engine's trailer length. */
+export const SHORT_CAP_MS = TRAILER_MAX_MS;
 export const MIN_SLIDE_MS = 2_000;
+/**
+ * The hold of a slide whose data-dur is missing or unreadable: an ordinary
+ * slide's default (defaultHoldMs in code_wrapped.mjs; the deck page uses the
+ * same number).
+ */
+export const FALLBACK_HOLD_MS = 9_500;
+
+/** A length in ms as people read it: "30 s", "2 min 20 s". */
+export function formatCap(ms) {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  return s % 60 ? `${m} min ${s % 60} s` : `${m} min`;
+}
 /** Entrance animations, count-ups and the receipt print settle by about 2 s of slide time. */
 export const ENTRANCE_MS = 2_000;
 /** When the opener has settled: its name and year have risen in. */
@@ -45,7 +67,10 @@ export function readSlides(html) {
       index: i,
       kind: attr(attrs, "data-kind") ?? "custom",
       trailer: attr(attrs, "data-trailer") === "true",
-      durationMs: Math.max(1000, Number(attr(attrs, "data-dur")) || 7000),
+      durationMs: Math.max(
+        1000,
+        Number(attr(attrs, "data-dur")) || FALLBACK_HOLD_MS,
+      ),
       bg: bg.toLowerCase(),
       number: Number.isFinite(value) ? value : null,
       html: segment,
@@ -79,7 +104,7 @@ export function scaleDurations(
   }
 }
 
-/** The most slides the short cut holds: six at the 2 s floor fit 20 s with room to spare. */
+/** The most slides the short cut holds: six at the 2 s floor fit its cap with room to spare. */
 export const SHORT_CUT_SLIDES = 6;
 /**
  * The behavioural slides an Act III clue may come from, the sharpest first:
@@ -117,7 +142,7 @@ export function markedTrailerSlides(slides) {
   ].filter(Boolean);
   if (picks.length > SHORT_CUT_SLIDES)
     throw new Error(
-      `The 20 s trailer holds at most ${SHORT_CUT_SLIDES} slides, the opener, the persona and the receipt included, and this deck's has ${picks.length}: ${picks.map((s) => `slide ${s.index + 1} (${s.kind})`).join(", ")}. Take "trailer": true off ${picks.length - SHORT_CUT_SLIDES} of the marked slides and render again`,
+      `The ${formatCap(SHORT_CAP_MS)} trailer holds at most ${SHORT_CUT_SLIDES} slides, the opener, the persona and the receipt included, and this deck's has ${picks.length}: ${picks.map((s) => `slide ${s.index + 1} (${s.kind})`).join(", ")}. Take "trailer": true off ${picks.length - SHORT_CUT_SLIDES} of the marked slides and render again`,
     );
   return picks.map((s) => s.index);
 }
@@ -267,8 +292,9 @@ export function cutCapMs(cut) {
 }
 
 /**
- * The full cut (every slide, ≤ 60 s) or the short cut (≤ 20 s). Each hold is
- * the slide's own, scaled down to fit the cap with a 2 s floor. Pass `holds`
+ * The full cut (every slide, up to FULL_CAP_MS) or the short cut (up to
+ * SHORT_CAP_MS). Each hold is the slide's own, scaled down to fit the cap
+ * with a MIN_SLIDE_MS floor. Pass `holds`
  * (one per picked slide, in ms) to use the music's bar-grid holds instead:
  * the plan then puts each slide's first frame on its bar line.
  */

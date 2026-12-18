@@ -192,7 +192,7 @@ Sum it up as a **persona**, in your own words: a two- to four-word Builder Arche
 The persona is copy: numbers are bound (`render` refuses a typed number, so write "after dark" in words), no confidential names, and `render` and `audit` check every field against the redaction manifest like any slide. Let it drive:
 
 - **the story:** the opening hook, which slides lead, which are left out, their order, and the `persona` reveal slide (`references/story-catalog.md`, "The 5-Act Self-Discovery Arc" and "Fit the deck to the person");
-- **the 20-second cut and the caption:** both lead with the persona reveal when the deck has one (`references/video.md`);
+- **the 30-second cut and the caption:** both lead with the persona reveal when the deck has one (`references/video.md`);
 - **the music:** a mood that fits (`references/music.md`, "Fit it to them").
 
 Treat each persona as a starting point to adapt. Tell the person the archetype you read and why; if they dislike it, rewrite it. They have the last word.
@@ -291,6 +291,7 @@ Rules the renderer enforces:
 - `visual.type`: `frame` (browser or `"device": "phone"`), `scan` (frame with a check sweep and a PASS stamp), `clip`, `replay` (`style: "terminal"` or `"checks"`, up to 8 lines), `html` (inline SVG only, no scripts, links or external URLs), or leave it out for a product mock drawn in the theme's colours.
 - `visual.title` on a build slide replaces the browser frame's title (the build's name, or "Something new in Work" for a generalized build): 48 characters at most. `render` refuses one that names anything the edition hides, and the audit checks it.
 - `caption` is the slide's one-line command or code comment (80 characters at most, numbers bound); `null` hides it.
+- Leave `duration_ms` out: each kind's default hold is long enough to read (see "Each slide holds long enough to read" in `references/story-catalog.md`). Set it (2500–20000 ms) only for a slide that needs a different time.
 - Per-slide colours are optional 6-digit hex in `bg`, `ink`, `text_ink`; the theme covers the rest.
 
 ## 6. Render, look, audit
@@ -326,7 +327,7 @@ node "$W" video --html ./wrapped-dist/index.html \
 
 Recording takes a few minutes. Before you start it, tell the person the deck is ready (with its path) and that the videos are recording.
 
-It writes `wrapped-9x16.mp4` (Reels, TikTok, Shorts, Stories), `wrapped-9x16-short.mp4` (a 20 s cut), `wrapped-4x5.mp4` (X, LinkedIn and Instagram feed), `cover.png` and `caption.txt`. It audits the deck again first and refuses (exit 2) on any finding, including one only the caption would put together: fix the copy, re-render and record again. Each cut carries an original score composed for it (no licence to check); `--mood`, `--style`, `--seed` or `--score` change it, `--no-music` writes silent files, and `--audio <file>` replaces it with a track the person gave you and has the right to post.
+It writes `wrapped-9x16.mp4` (Reels, TikTok, Shorts, Stories), `wrapped-9x16-short.mp4` (a 30 s cut), `wrapped-4x5.mp4` (X, LinkedIn and Instagram feed), `cover.png` and `caption.txt`. It audits the deck again first and refuses (exit 2) on any finding, including one only the caption would put together: fix the copy, re-render and record again. Each cut carries an original score composed for it (no licence to check); `--mood`, `--style`, `--seed` or `--score` change it, `--no-music` writes silent files, and `--audio <file>` replaces it with a track the person gave you and has the right to post.
 
 Without Chrome, Chromium or Edge, or without ffmpeg, it exits 3, writes nothing and prints what to install on this OS. Then hand over the deck anyway (step 8), quote the install command it printed, and end by asking whether you should run that command now and record the videos. The deck never waits on the videos.
 
@@ -345,7 +346,7 @@ Watch the files before handing them over. Never upload or post them unless the p
 Lead with the videos, in this order, each with its path:
 
 1. `wrapped-9x16.mp4`, the one to post (Reels, TikTok, Shorts, Stories). Say it has an original soundtrack composed for it.
-2. `wrapped-9x16-short.mp4`, the 20-second cut.
+2. `wrapped-9x16-short.mp4`, the 30-second cut.
 3. `wrapped-4x5.mp4`, for X, LinkedIn and Instagram feed posts.
 4. `caption.txt` (the caption, alt text and hashtags) and `cover.png` (the cover frame).
 
@@ -357,7 +358,7 @@ Then give the path to `index.html`, say which edition it is and what privacy eac
 - the round speaker button beside pause turns on the deck's original music; it is off until tapped (`render --no-sound` leaves it out);
 - the last slide ends with one small "Make yours" line pointing to `github.com/codepressdev/code-wrapped`, in the deck's own colours; offer to re-render with `--no-credit` if they would rather not have it (the audit passes either way);
 - hosted at a web address, the deck shows a Share button beside pause that opens the phone's share sheet or copies the page's address; opened as a file, it has none;
-- put online with `publish`, it also shows a Download video button beside Share, offering the vertical cut, the 20-second cut and the feed cut;
+- put online with `publish`, it also shows a Download video button beside Share, offering the vertical cut, the 30-second cut and the feed cut;
 - the file works offline and can be hosted anywhere as a static page;
 - only the files from `video`, `index.html` and `favicon.svg` are meant to be shared: `raw_context.json`, `agent_history.json`, `focus.json`, `stats-export.json`, `.collect-cache/`, `generalization_brief.json`, `redaction_manifest.json` and `media/raw/` stay on this machine and should be deleted when they are done. `.wrapped-publish.json` and `.wrapped-publish-copies/`, which `publish` writes next to `index.html`, stay here too: the first holds the key that updates the link, the second the web copies a rerun uploads again.
 

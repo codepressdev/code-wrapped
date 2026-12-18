@@ -90,8 +90,11 @@ import {
   cutCapMs,
   cutPlan,
   DEFAULT_FPS,
+  FALLBACK_HOLD_MS,
+  formatCap,
   markedTrailerSlides,
   readSlides,
+  SHORT_CAP_MS,
 } from "./video/schedule.mjs";
 import {
   parseLayerSpec,
@@ -207,6 +210,12 @@ export {
 export {
   cutCapMs,
   cutPlan,
+  FALLBACK_HOLD_MS,
+  formatCap,
+  FULL_CAP_MS,
+  MIN_SLIDE_MS,
+  SHORT_CAP_MS,
+  SHORT_CUT_SLIDES,
   framesFor,
   framesOnGrid,
   markedTrailerSlides,
@@ -7108,6 +7117,32 @@ function yearGrid(year, days, { wrap = Infinity, pitch = 10, gap = 0 } = {}) {
   return cols;
 }
 
+/** The shortest and longest a slide may hold, in ms, its duration_ms included. */
+export const MIN_HOLD_MS = 2500;
+export const MAX_HOLD_MS = 20000;
+/** The slide kinds with the most to read: each holds DEFAULT_HOLDS.big. */
+const BIG_HOLD_KINDS = new Set(["build", "receipt", "more", "persona"]);
+/**
+ * How long a slide of each kind holds by default, in ms: long enough to read
+ * at any built-in tempo once the deck snaps it to whole bars (an ordinary
+ * slide stays at 8 s or more, a big one at 10 s or more from 80 to 120 bpm).
+ */
+export const DEFAULT_HOLDS = Object.freeze({
+  opener: 6000,
+  big: 11500,
+  ordinary: FALLBACK_HOLD_MS,
+});
+
+/**
+ * A slide's hold when its story gives no duration_ms: the opener's, a
+ * build, receipt, more or persona slide's, or every other kind's.
+ */
+export function defaultHoldMs(kind) {
+  if (kind === "opener") return DEFAULT_HOLDS.opener;
+  if (BIG_HOLD_KINDS.has(kind)) return DEFAULT_HOLDS.big;
+  return DEFAULT_HOLDS.ordinary;
+}
+
 function slideHtml(ctx, slide, i, total) {
   const kind = slide.kind ?? "custom";
   if (!KIND_MODE[kind])
@@ -7152,7 +7187,7 @@ function slideHtml(ctx, slide, i, total) {
     );
   if (slide.trailer !== undefined && typeof slide.trailer !== "boolean")
     throw new WrappedError(
-      `Slide ${i + 1}: "trailer" is true (the 20 s cut shows this slide) or false`,
+      `Slide ${i + 1}: "trailer" is true (the ${formatCap(SHORT_CAP_MS)} cut shows this slide) or false`,
     );
   const relabels = kind === "models" ? modelRelabels(ctx, slide, i) : null;
   if (kind === "persona" && !ctx.persona)
@@ -7184,21 +7219,8 @@ function slideHtml(ctx, slide, i, total) {
         );
     }
   const dur = Math.max(
-    2500,
-    Math.min(
-      20000,
-      Number(
-        slide.duration_ms ??
-          (kind === "opener"
-            ? 5000
-            : kind === "build" ||
-                kind === "receipt" ||
-                kind === "more" ||
-                kind === "persona"
-              ? 9000
-              : 7000),
-      ),
-    ),
+    MIN_HOLD_MS,
+    Math.min(MAX_HOLD_MS, Number(slide.duration_ms ?? defaultHoldMs(kind))),
   );
   const capSource =
     slide.caption === null

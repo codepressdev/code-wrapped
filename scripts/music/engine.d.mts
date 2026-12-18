@@ -234,6 +234,8 @@ export declare const MAX_SCORE_BYTES: number;
 export declare const ENDING_QUIET_MS: number;
 export declare const MAX_SECTIONS: number;
 export declare const MAX_TRACK_MS: number;
+/** The longest cut that is a trailer, and the short video cut's cap, in ms. */
+export declare const TRAILER_MAX_MS: number;
 /** The smallest step a section's bars may take. */
 export declare const BAR_STEP: number;
 

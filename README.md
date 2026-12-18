@@ -90,13 +90,13 @@ Private and organization repositories default to `generalized`. With `--split-by
 
 `video` records an audited deck in a headless browser and encodes it with ffmpeg. It writes:
 
-| File                     | Size      | For                                    |
-| ------------------------ | --------- | -------------------------------------- |
-| `wrapped-9x16.mp4`       | 1080×1920 | Reels, TikTok, YouTube Shorts, Stories |
-| `wrapped-9x16-short.mp4` | 1080×1920 | a 20-second cut                        |
-| `wrapped-4x5.mp4`        | 1080×1350 | X, LinkedIn and Instagram feed posts   |
-| `cover.png`              | 1080×1920 | the cover or thumbnail                 |
-| `caption.txt`            | text      | the caption, alt text and hashtags     |
+| File                     | Size      | For                                  |
+| ------------------------ | --------- | ------------------------------------ |
+| `wrapped-9x16.mp4`       | 1080×1920 | Reels, TikTok, YouTube Shorts        |
+| `wrapped-9x16-short.mp4` | 1080×1920 | a 30-second cut for Stories          |
+| `wrapped-4x5.mp4`        | 1080×1350 | X, LinkedIn and Instagram feed posts |
+| `cover.png`              | 1080×1920 | the cover or thumbnail               |
+| `caption.txt`            | text      | the caption, alt text and hashtags   |
 
 The videos carry no metadata, and text stays clear of the bands where social apps draw their own buttons. See [references/video.md](./references/video.md).
 
@@ -125,7 +125,7 @@ node scripts/code_wrapped.mjs publish --html wrapped-dist/index.html \
 
 - It runs the same audit as `video`, plus the caption check, and sends nothing when either fails.
 - It uploads `index.html`, `favicon.svg`, the three cuts and `cover.png`. `caption.txt`, `raw_context.json`, `agent_history.json` and the other run files stay on your machine.
-- The uploaded copy of the deck gets preview tags (its title and the cover image) and a Download video button beside Share, with the vertical cut, the 20-second cut and the feed cut. Your local `index.html` is not changed.
+- The uploaded copy of the deck gets preview tags (its title and the cover image) and a Download video button beside Share, with the vertical cut, the 30-second cut and the feed cut. Your local `index.html` is not changed.
 - Hosting serves files up to 20 MiB. A longer cut goes up as a smaller web copy made with ffmpeg; your own file stays as it is. Without ffmpeg, that cut stays on your machine. Over 150 MiB in all, it stops before sending anything.
 - It prints the live link to post, a Manage link to keep private (it controls the link), and the date the link goes down. The link stays up 7 days; sign in from the Manage link to keep it for free.
 - It keeps the link's key in `.wrapped-publish.json` next to `index.html`, readable only by you, and the web copies in `.wrapped-publish-copies/`, so a rerun uploads the same bytes. Run `publish` again to update the same link; `--new` makes a fresh one. Keep both on your machine.

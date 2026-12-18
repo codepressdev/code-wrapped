@@ -10,6 +10,7 @@ import {
   SAMPLE_RATE,
   scoreTimeline,
 } from "./engine.mjs";
+import { FULL_CAP_MS, MIN_SLIDE_MS, SHORT_CAP_MS } from "../video/schedule.mjs";
 
 export {
   barMs,
@@ -31,12 +32,13 @@ export {
 
 /**
  * How each cut's holds are snapped to the bar grid: the most it may last and
- * the least a slide is shown, in ms. The deck keeps every slide's own hold,
+ * the least a slide is shown, in ms, read from the video schedule so the
+ * music and the frame plan always agree. The deck keeps every slide's own hold,
  * snapped to whole bars, up to the engine's limit.
  */
 export const CUT_LIMITS = Object.freeze({
-  full: Object.freeze({ capMs: 60_000, floorMs: 2_000 }),
-  short: Object.freeze({ capMs: 20_000, floorMs: 2_000 }),
+  full: Object.freeze({ capMs: FULL_CAP_MS, floorMs: MIN_SLIDE_MS }),
+  short: Object.freeze({ capMs: SHORT_CAP_MS, floorMs: MIN_SLIDE_MS }),
   deck: Object.freeze({ capMs: MAX_TRACK_MS, floorMs: 0 }),
 });
 
