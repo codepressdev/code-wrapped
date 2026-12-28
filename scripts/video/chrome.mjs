@@ -137,6 +137,8 @@ export function chromeArgs(
     `--user-data-dir=${userDataDir}`,
     "--no-first-run",
     "--no-default-browser-check",
+    // Keep the cookie key out of the person's macOS keychain.
+    "--use-mock-keychain",
     "--disable-extensions",
     "--disable-sync",
     "--disable-default-apps",
